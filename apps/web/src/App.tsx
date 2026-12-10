@@ -5,6 +5,12 @@ import {
   MessageSquareText, Phone, PhoneCall, Plus, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck,
   Sparkles, Upload, UserRoundPlus, UsersRound, Volume2, X, type LucideIcon,
 } from 'lucide-react'
+import { API_MODE, apiRequest } from './apiClient'
+import { CollegesPage } from './pages/CollegesPage'
+import { PerformancePage } from './pages/PerformancePage'
+import { StudentsPage } from './pages/StudentsPage'
+import { SchedulePage } from './pages/SchedulePage'
+import { IntegrationsPage } from './pages/IntegrationsPage'
 
 // Frontend: React 18 + TypeScript, built by Vite; page styles live in style.css.
 // Backend: Node.js + TypeScript + Fastify lives in apps/api/src; this file calls it over HTTP.
@@ -14,7 +20,7 @@ import {
 // Shared domain types for workspace data, account roles, and page navigation.
 type LeadStatus = 'New' | 'Eligible' | 'Contacted' | 'Interested' | 'Callback requested' | 'Not interested' | 'Opted out'
 type Outcome = 'Callback requested' | 'Interested' | 'Needs information' | 'Not interested' | 'No conversation' | 'Opted out' | 'Transferred'
-type PageKey = 'overview' | 'leads' | 'campaigns' | 'calls' | 'appointments' | 'knowledge' | 'compliance' | 'analytics' | 'platform-analytics' | 'payments' | 'revenue' | 'settings' | 'operations' | 'organizations' | 'team' | 'plans'
+type PageKey = 'overview' | 'leads' | 'students' | 'colleges' | 'campaigns' | 'calls' | 'appointments' | 'knowledge' | 'compliance' | 'analytics' | 'performance' | 'schedule' | 'integrations' | 'platform-analytics' | 'payments' | 'revenue' | 'settings' | 'operations' | 'organizations' | 'team' | 'plans'
 type UserRole = 'Super Admin' | 'Admin' | 'Counselor'
 type OrganizationKind = 'College' | 'Consultancy' | 'School'
 type SubscriptionPlanId = 'pilot' | 'standard' | 'professional' | 'enterprise'
@@ -131,7 +137,7 @@ interface DemoSession {
 }
 
 interface ApiSession {
-  role: 'owner' | 'admin' | 'counselor' | 'platform_admin'
+  role: 'owner' | 'admin' | 'admission_manager' | 'counselor' | 'platform_admin'
   organizationId: string | null
   name: string
   email: string
@@ -269,42 +275,6 @@ const ORGANIZATIONS_KEY = 'vilasat-local-organizations-v1'
 const TEAM_KEY = 'vilasat-local-team-v1'
 const WORKSPACES_KEY = 'vilasat-local-tenant-workspaces-v1'
 const DEMO_ORGANIZATION_ID = 'org-demo'
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
-const API_MODE = API_BASE_URL.length > 0
-
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      ...init,
-      signal: init?.signal ?? AbortSignal.timeout(15_000),
-      credentials: 'include',
-      headers: {
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...init?.headers,
-      },
-    })
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'TimeoutError') {
-      const method = init?.method?.toUpperCase() ?? 'GET'
-      throw new Error(`The API request ${method} ${path} timed out after 15 seconds. The API may be running, but this request did not finish.`)
-    }
-    throw new Error(`Could not connect to the API at ${API_BASE_URL}. Check that it is running and reachable from this browser.`)
-  }
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch {
-    throw new Error(`The API returned an invalid response (${response.status}).`)
-  }
-  if (!response.ok) {
-    const message = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
-      ? payload.error
-      : `The API request failed (${response.status}).`
-    throw new Error(message)
-  }
-  return payload as T
-}
 
 async function loadApiTeam(): Promise<{ members: TeamMember[]; invitations: TeamInvitation[] }> {
   const result = await apiRequest<{ members: TeamMember[]; invitations: TeamInvitation[] }>('/v1/team')
@@ -330,7 +300,9 @@ function mapApiSession(session: ApiSession): DemoSession {
     ? 'Super Admin'
     : session.role === 'counselor'
       ? 'Counselor'
-      : 'Admin'
+      : session.role === 'admission_manager'
+        ? 'Admin'
+        : 'Admin'
   return {
     role,
     organizationId: session.organizationId ?? DEMO_ORGANIZATION_ID,
@@ -418,12 +390,17 @@ const initialTeam: TeamMember[] = [
 const navigation: { key: PageKey; label: string; icon: LucideIcon; group: string }[] = [
   { key: 'overview', label: 'Overview', icon: LayoutDashboard, group: 'Workspace' },
   { key: 'leads', label: 'Leads', icon: UsersRound, group: 'Workspace' },
+  { key: 'students', label: 'Students', icon: UsersRound, group: 'Workspace' },
+  { key: 'colleges', label: 'Colleges', icon: Building2, group: 'Workspace' },
   { key: 'campaigns', label: 'Campaigns', icon: Megaphone, group: 'Workspace' },
   { key: 'calls', label: 'Calls', icon: PhoneCall, group: 'Workspace' },
   { key: 'appointments', label: 'Appointments', icon: CalendarDays, group: 'Workspace' },
   { key: 'knowledge', label: 'Knowledge', icon: BookOpen, group: 'Workspace' },
   { key: 'compliance', label: 'Compliance', icon: ShieldCheck, group: 'Manage' },
   { key: 'analytics', label: 'Analytics', icon: Activity, group: 'Manage' },
+  { key: 'performance', label: 'Performance', icon: Activity, group: 'Manage' },
+  { key: 'schedule', label: 'Working hours', icon: Clock3, group: 'Manage' },
+  { key: 'integrations', label: 'Integrations', icon: ShieldCheck, group: 'Manage' },
   { key: 'settings', label: 'Settings', icon: Settings2, group: 'Manage' },
   { key: 'plans', label: 'Plans & usage', icon: CreditCard, group: 'Manage' },
   { key: 'operations', label: 'Operations', icon: ShieldAlert, group: 'Manage' },
@@ -435,7 +412,7 @@ const navigation: { key: PageKey; label: string; icon: LucideIcon; group: string
 ]
 
 const counselorNavigation = navigation.filter(({ key }) =>
-  ['overview', 'leads', 'calls', 'appointments', 'knowledge'].includes(key),
+  ['overview', 'leads', 'students', 'performance', 'calls', 'appointments', 'knowledge'].includes(key),
 )
 const adminNavigation = navigation.filter(({ key }) => !['operations', 'organizations', 'payments', 'revenue'].includes(key))
 const organizationWorkspace = (): WorkspaceData => ({
@@ -2245,6 +2222,11 @@ function App() {
           {activePage === 'compliance' && user !== 'Counselor' && <CompliancePage settings={workspace.compliance} leads={workspace.leads} onToggle={(key) => setWorkspace((previous) => ({ ...previous, compliance: { ...previous.compliance, [key]: !previous.compliance[key] } }))} onOptOut={(id) => { updateLead(id, { consent: false, status: 'Opted out' }); setToast('Lead added to the local do-not-call suppression list.') }} />}
           {activePage === 'platform-analytics' && user === 'Super Admin' && <PlatformAnalyticsPage analytics={API_MODE ? platformAnalytics : localPlatformAnalytics} loading={platformLoading} error={platformError} demo={!API_MODE} onNavigate={navigate} />}
           {activePage === 'analytics' && user !== 'Counselor' && <AnalyticsPage workspace={workspace} connectRate={connectRate} />}
+          {activePage === 'students' && <StudentsPage apiMode={API_MODE} canManage={user !== 'Counselor'} />}
+          {activePage === 'colleges' && user !== 'Counselor' && <CollegesPage apiMode={API_MODE} canManage />}
+          {activePage === 'performance' && <PerformancePage apiMode={API_MODE} canManage={user !== 'Counselor'} />}
+          {activePage === 'schedule' && user !== 'Counselor' && <SchedulePage apiMode={API_MODE} canManage />}
+          {activePage === 'integrations' && user !== 'Counselor' && <IntegrationsPage apiMode={API_MODE} canManage />}
           {activePage === 'payments' && user === 'Super Admin' && <PlatformPaymentsPage payments={platformPayments} loading={platformLoading} error={platformError} demo={!API_MODE} />}
           {activePage === 'revenue' && user === 'Super Admin' && <PlatformRevenuePage analytics={API_MODE ? platformAnalytics : localPlatformAnalytics} loading={platformLoading} error={platformError} demo={!API_MODE} onNavigate={navigate} />}
           {activePage === 'settings' && user !== 'Counselor' && <SettingsPage onReset={resetActiveWorkspace} user={user} organization={activeOrganization} />}

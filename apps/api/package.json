@@ -14,13 +14,13 @@
     "migrate:prod": "node dist/migrate.js",
     "create:platform-admin": "tsx src/createPlatformAdmin.ts",
     "create:platform-admin:prod": "node dist/createPlatformAdmin.js",
-    "test": "node --import tsx --test src/plans.test.ts src/password.test.ts src/billing.test.ts"
+    "test": "node --import tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.0.1",
     "dotenv": "^16.4.7",
-    "fastify": "^5.2.1",
+    "fastify": "^5.12.8",
     "nodemailer": "^10.3.1",
     "pg": "^8.13.3",
     "redis": "^4.7.0",

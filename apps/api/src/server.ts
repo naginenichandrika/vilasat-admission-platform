@@ -3,20 +3,29 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import cors from '@fastify/cors'
 import nodemailer from 'nodemailer'
-import pg from 'pg'
-import { createClient } from 'redis'
 import { z } from 'zod'
 import { config } from './config.js'
+import { pool, redis } from './lib/clients.js'
 import { parseCapturedSubscriptionPayment } from './billing.js'
 import { plans, type PlanId } from './plans.js'
 import { hashPassword, verifyPassword } from './password.js'
+import { enforceWorkingHours } from './services/accessGate.js'
+import { registerCollegeRoutes } from './routes/colleges.js'
+import { registerCampaignRoutes } from './routes/campaigns.js'
+import { registerStudentRoutes } from './routes/students.js'
+import { registerScheduleRoutes } from './routes/schedule.js'
+import { registerAnalyticsRoutes } from './routes/analytics.js'
+import { registerIntegrationRoutes } from './routes/integrations.js'
+import { registerFollowUpRoutes } from './routes/followups.js'
+import { registerSystemRoutes } from './routes/system.js'
+import { startScheduler } from './jobs/scheduler.js'
 
 interface Session {
   userId: string
   organizationId: string | null
   name: string
   email: string
-  role: 'owner' | 'admin' | 'counselor' | 'platform_admin'
+  role: 'owner' | 'admin' | 'admission_manager' | 'counselor' | 'platform_admin'
 }
 
 interface OrganizationDetails {
@@ -38,21 +47,12 @@ declare module 'fastify' {
   }
 }
 
-const pool = new pg.Pool({
-  connectionString: config.DATABASE_URL,
-  ssl: config.DATABASE_SSL ? { rejectUnauthorized: true } : undefined,
-  max: 10,
-  idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 5_000,
-})
 const gmailTransport = config.GMAIL_USER && config.GMAIL_APP_PASSWORD
   ? nodemailer.createTransport({
     service: 'gmail',
     auth: { user: config.GMAIL_USER, pass: config.GMAIL_APP_PASSWORD },
   })
   : null
-const redis = createClient({ url: config.REDIS_URL })
-redis.on('error', (error) => console.error('Redis connection error.', error))
 
 const app = Fastify({ logger: true, bodyLimit: 1_048_576 })
 app.decorateRequest('session', null)
@@ -94,7 +94,7 @@ const cookieOptions = {
   maxAge: config.SESSION_TTL_SECONDS,
 }
 
-app.addHook('onRequest', async (request) => {
+app.addHook('onRequest', async (request, reply) => {
   const token = request.cookies[sessionCookie]
   if (!token) return
   const value = await redis.get(sessionKey(token))
@@ -112,6 +112,7 @@ app.addHook('onRequest', async (request) => {
     return
   }
   request.session = session
+  if (!await enforceWorkingHours(request, reply)) return
 })
 
 function requireSession(request: FastifyRequest, reply: FastifyReply): Session | null {
@@ -377,6 +378,7 @@ app.post('/v1/auth/verify-registration', async (request, reply) => {
       [organizationId, pending.data.ownerName, email, pending.data.passwordHash, 'owner'],
     )
     await client.query('INSERT INTO workspaces (organization_id) VALUES ($1)', [organizationId])
+    await client.query('INSERT INTO organization_settings (organization_id) VALUES ($1)', [organizationId])
     await client.query(
       `UPDATE auth_email_codes SET consumed_at = now(), pending_registration = NULL
         WHERE email = $1 AND purpose = 'registration'`,
@@ -535,6 +537,13 @@ app.post('/v1/auth/login', async (request, reply) => {
     role: user.role,
   }
   await setSessionCookie(reply, session)
+  if (session.organizationId && ['counselor', 'admission_manager'].includes(session.role)) {
+    await pool.query(
+      `INSERT INTO counsellor_activity_logs (organization_id, user_id, activity, ip_address)
+       VALUES ($1,$2,'login',$3)`,
+      [session.organizationId, session.userId, request.ip],
+    )
+  }
   return reply.send({
     session,
     organization: session.organizationId ? await getOrganizationDetails(session.organizationId) : null,
@@ -551,6 +560,13 @@ app.get('/v1/auth/me', async (request, reply) => {
 
 app.post('/v1/auth/logout', async (request, reply) => {
   const token = request.cookies[sessionCookie]
+  if (request.session?.organizationId && ['counselor', 'admission_manager'].includes(request.session.role)) {
+    await pool.query(
+      `INSERT INTO counsellor_activity_logs (organization_id, user_id, activity, ip_address)
+       VALUES ($1,$2,'logout',$3)`,
+      [request.session.organizationId, request.session.userId, request.ip],
+    )
+  }
   if (token) await redis.del(sessionKey(token))
   return reply.clearCookie(sessionCookie, { path: '/' }).send({ ok: true })
 })
@@ -1098,6 +1114,15 @@ app.post('/v1/webhooks/razorpay', async (request, reply) => {
   return reply.send({ received: true })
 })
 
+await registerCollegeRoutes(app)
+await registerCampaignRoutes(app)
+await registerStudentRoutes(app)
+await registerScheduleRoutes(app)
+await registerAnalyticsRoutes(app)
+await registerIntegrationRoutes(app)
+await registerFollowUpRoutes(app)
+await registerSystemRoutes(app)
+
 app.setErrorHandler((error, request, reply) => {
   request.log.error({ err: error }, 'API request failed.')
   return reply.code(500).send({ error: 'The request could not be completed.' })
@@ -1105,6 +1130,7 @@ app.setErrorHandler((error, request, reply) => {
 
 await redis.connect()
 await app.listen({ port: config.PORT, host: '0.0.0.0' })
+startScheduler(pool, app.log)
 
 const shutdown = async () => {
   await app.close()

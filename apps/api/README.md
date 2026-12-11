@@ -56,7 +56,9 @@ docker run --rm --env-file .env vilasat-api npm run migrate:prod
 
 In AWS, pass secrets through the ECS task definition/Secrets Manager rather than an `.env` file. Run migrations as a one-off ECS task for each release; do not run them concurrently from every API replica.
 
-The web app uses API-backed registration, authentication, workspace storage, and Razorpay checkout when `VITE_API_BASE_URL` is set; without it, the browser-only demo remains available. The API does not yet create Sarvam campaigns or receive their call-result webhooks. Exotel connection usage, Sarvam agent language switching, campaign configuration, and webhook authentication still need integration and testing before placing live calls. No live call is initiated by this service yet.
+The web app uses API-backed registration, authentication, workspace storage, and Razorpay checkout when `VITE_API_BASE_URL` is set; without it, the browser-only demo remains available. The API now also exposes the operations platform (students, colleges, campaigns, working hours, performance reporting, integrations) documented in `docs/API_DOCUMENTATION.md` at the repository root.
+
+Outbound calls and WhatsApp messages go through provider adapters. The default development adapters are mocks: a mock call is recorded as `simulated` and a mock message is recorded but never delivered. Live Exotel/Meta/Sarvam/S3 activation is pending real credentials and provider testing; `/v1/integrations/status` reports `live: true` only when a real provider is configured. Sarvam conversation analysis is intentionally unimplemented and fails explicitly. No live call is initiated without a configured live telephony provider and a verified caller identity.
 
 ## Team invitations and platform admins
 

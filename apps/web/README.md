@@ -66,12 +66,43 @@ The platform-admin navigation includes cross-organization analytics, payment rec
 
 Import a UTF-8 `.csv` with at least `name` and `phone` columns. Optional columns are `course`, `source`, `consent`, `language`, `city`, and `assigned_counselor`. Consent values `yes`, `true`, `1`, `consented`, or `opted-in` are treated as recorded consent. Missing or unrecognized consent is kept ineligible. Duplicate phone numbers and invalid rows are skipped. `sample-leads.csv` contains fictitious demo contacts.
 
-## Not ready for live calls
+## Operations screens (API-backed)
 
-- The test-call flow is a scripted browser simulation, not speech recognition or a multilingual voice agent. It asks whether a student or parent answered and their preferred language, but it does not place calls or record audio.
-- Exotel/Sarvam campaign creation, call-result webhooks, consent evidence, server-side dialing controls, and provider usage metering are not implemented. API-backed mode deliberately blocks simulated calls so it cannot be mistaken for a live call.
+When `VITE_API_BASE_URL` is set, the navigation also includes:
+
+- **Students** — records, college preferences, assignments, call outcomes, consent,
+  follow-ups and WhatsApp queueing.
+- **Colleges** — college and course catalogue plus campaign creation.
+- **Performance** — metrics, leaderboard, trends, hourly reports and notifications.
+- **Working hours** — organization defaults, counsellor schedules, exceptions and
+  the current access decision.
+- **Integrations** — provider status, organization integrations, webhook endpoints
+  and the development Meta lead simulator.
+
+These screens read from PostgreSQL through the API. With no API URL configured they
+show an explicit "server-backed mode is required" notice instead of pretending data
+exists. See `docs/API_DOCUMENTATION.md` and `docs/TEAM_WORK_PLAN.md` for details.
+
+## Live calling and messaging status
+
+- The legacy browser test-call flow is still a scripted simulation. API-backed mode
+  uses the telephony adapter; the default `mock` adapter records a `simulated`
+  attempt and **never places a call**.
+- WhatsApp, telephony, speech and storage adapters exist with mock and live
+  implementations, but live activation is pending provider accounts and credentials.
+  `/v1/integrations/status` reports `live: true` only when real credentials are
+  configured.
+- Consent is recorded per channel and enforced server-side before calls or messages
+  are queued.
+- Sarvam conversation analysis is intentionally not implemented; call summaries are
+  conservative and deterministic. Do not treat them as AI-generated analysis.
 - Overage is an estimate; monthly overage invoicing/collection is not connected.
-- API-backed calls, telephony, and usage metering are not available. Do not use the local demo's browser-only accounts as production users.
-- Excel/PDF/ad-platform imports, calendar sync, external DND registry checks, and production compliance/legal review are not implemented.
+- Excel/PDF/ad-platform imports beyond the CSV and Meta paths, calendar sync,
+  external DND registry checks, and production compliance/legal review are not
+  implemented.
 
-The API-backed registration, authentication, workspace persistence, and Razorpay subscription foundation are not a production calling service. Complete and test the voice-provider integration, AWS deployment, security controls, billing lifecycle, consent/legal review, and operational monitoring before contacting students or parents.
+The API-backed registration, authentication, workspace persistence, and Razorpay
+subscription foundation are not a production calling service. Complete and test the
+voice-provider integration, AWS deployment, security controls, billing lifecycle,
+consent/legal review, and operational monitoring before contacting students or
+parents. See `docs/INTEGRATION_GUIDE.md` for the activation checklist.

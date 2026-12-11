@@ -80,7 +80,7 @@ One row per organization (PK `organization_id`).
 | --- | --- | --- |
 | `timezone` | text | `Asia/Kolkata` |
 | `working_days` | smallint[] | `{1,2,3,4,5,6}` (Mon–Sat) |
-| `workday_start` / `workday_end` | time | `09:00` / `18:00` |
+| `workday_start` / `workday_end` | time | `09:00` / `17:00` |
 | `break_start` / `break_end` | time | null |
 | `outside_hours_policy` | text | `restricted` (`full_access|read_only|restricted`) |
 | `report_interval_minutes` | int | 60 (15–1440) |
@@ -92,7 +92,9 @@ One row per organization (PK `organization_id`).
 | `scoring_weights` | jsonb | connectedCall 20, qualifiedInterest 25, followUpCompleted 15, appointment 15, admission 20, dataAccuracy 5 |
 | `created_at` / `updated_at` | timestamptz | now() |
 
-Existing organizations are backfilled with defaults on migration.
+Existing organizations are backfilled with defaults on migration. Migration
+`006_workday_end.sql` moves organizations still using the old `18:00` workday
+end to `17:00`; counsellor-specific schedules are left unchanged.
 
 ### colleges
 `id`, `organization_id`, `name`, `short_name`, `logo_url`, `website`, `address`,

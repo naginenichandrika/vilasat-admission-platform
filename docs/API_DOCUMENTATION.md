@@ -168,7 +168,7 @@ Response includes `retry: { done, reason, nextAttemptAt? }`.
   "policy": "read_only",
   "localDate": "2026-12-10",
   "localTime": "21:14",
-  "schedule": { "source": "counsellor", "startTime": "09:00", "endTime": "18:00" }
+  "schedule": { "source": "counsellor", "startTime": "09:00", "endTime": "17:00" }
 }
 ```
 

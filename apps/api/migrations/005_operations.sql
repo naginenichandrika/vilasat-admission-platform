@@ -16,7 +16,7 @@ CREATE TABLE organization_settings (
   timezone text NOT NULL DEFAULT 'Asia/Kolkata',
   working_days smallint[] NOT NULL DEFAULT '{1,2,3,4,5,6}',
   workday_start time NOT NULL DEFAULT '09:00',
-  workday_end time NOT NULL DEFAULT '18:00',
+  workday_end time NOT NULL DEFAULT '17:00',
   break_start time,
   break_end time,
   outside_hours_policy text NOT NULL DEFAULT 'restricted'
@@ -171,7 +171,7 @@ CREATE TABLE counsellor_work_schedules (
   timezone text NOT NULL DEFAULT 'Asia/Kolkata',
   working_days smallint[] NOT NULL DEFAULT '{1,2,3,4,5,6}',
   start_time time NOT NULL DEFAULT '09:00',
-  end_time time NOT NULL DEFAULT '18:00',
+  end_time time NOT NULL DEFAULT '17:00',
   break_start time,
   break_end time,
   effective_from date NOT NULL DEFAULT CURRENT_DATE,

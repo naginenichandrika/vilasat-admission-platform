@@ -299,7 +299,7 @@ function ScheduleForm({ member, onClose, onSaved, onError }: {
   const [timezone, setTimezone] = useState(member.timezone ?? 'Asia/Kolkata')
   const [days, setDays] = useState<number[]>(member.workingDays ?? [1, 2, 3, 4, 5, 6])
   const [startTime, setStartTime] = useState(hhmm(member.startTime) || '09:00')
-  const [endTime, setEndTime] = useState(hhmm(member.endTime) || '18:00')
+  const [endTime, setEndTime] = useState(hhmm(member.endTime) || '17:00')
   const [breakStart, setBreakStart] = useState(hhmm(member.breakStart))
   const [breakEnd, setBreakEnd] = useState(hhmm(member.breakEnd))
   const [effectiveFrom, setEffectiveFrom] = useState(isoDateToday())

@@ -64,7 +64,7 @@ export async function getEffectiveSchedule(
     timezone: base?.timezone ?? settings?.timezone ?? config.DEFAULT_ORG_TIMEZONE,
     workingDays: base?.workingDays ?? settings?.workingDays ?? [1, 2, 3, 4, 5, 6],
     startTime: (base?.startTime ?? settings?.workdayStart ?? '09:00').slice(0, 5),
-    endTime: (base?.endTime ?? settings?.workdayEnd ?? '18:00').slice(0, 5),
+    endTime: (base?.endTime ?? settings?.workdayEnd ?? '17:00').slice(0, 5),
     breakStart: (base?.breakStart ?? settings?.breakStart ?? null)?.slice(0, 5) ?? null,
     breakEnd: (base?.breakEnd ?? settings?.breakEnd ?? null)?.slice(0, 5) ?? null,
     exceptions: exceptions.rows.map((row) => ({

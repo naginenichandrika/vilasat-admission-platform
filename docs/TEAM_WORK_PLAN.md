@@ -78,22 +78,22 @@ PostgreSQL instance, fix every defect found, and leave a verified release candid
 - [ ] Run `npm install` and `npm run migrate` in `apps/api`.
 - [ ] Verify applied migrations:
       `SELECT version FROM schema_migrations ORDER BY version;` → must show
-      `001`, `002`, `003`, `004`, `005`.
+      `001`, `002`, `003`, `004`, `005`, `006`.
 - [ ] Verify `billing_payments`, `students`, `organization_settings` tables exist.
 - [ ] Start the API (`npm run dev`) and check `GET /healthz`.
 
 **Afternoon**
 
 - [ ] Re-run `npm run migrate` and confirm it is idempotent (no duplicate errors).
-- [ ] Test `npm run migrate -- --down 005_operations.sql` on a **scratch** database,
-      then re-apply. Do not do this on the only database with data.
+- [ ] Test `npm run migrate -- --down 006_workday_end.sql` and
+      `005_operations.sql` on a **scratch** database, then re-apply. Do not do this on the only database with data.
 - [ ] Fix any migration/SQL error found and commit.
 - [ ] Write results into `docs/RELEASE_VERIFICATION.md` (new file): environment,
       commands, output summary, failures.
 
 **Deliverable / acceptance**
 
-- Clean database has 001–005 applied.
+- Clean database has 001–006 applied.
 - `/healthz` returns 200.
 - `docs/RELEASE_VERIFICATION.md` contains the exact commands and results.
 - No secret is committed.

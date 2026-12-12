@@ -105,7 +105,7 @@ Read first:
 - docs/TESTING_GUIDE.md section 4
 
 Your week:
-- Mon: Start PostgreSQL + Redis, run `npm run migrate`, confirm 001–005 applied,
+- Mon: Start PostgreSQL + Redis, run `npm run migrate`, confirm 001–006 applied,
   check /healthz, start docs/RELEASE_VERIFICATION.md.
 - Tue: Full student lifecycle smoke test; fix API bugs.
 - Wed: Role/tenant security, working-hours gate, scheduler idempotency; wire the

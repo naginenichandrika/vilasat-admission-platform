@@ -99,10 +99,12 @@ Useful migration commands:
 npm run migrate                 # apply all pending
 npm run migrate -- 005_operations.sql   # apply up to a specific file (runner order still enforced)
 npm run migrate -- --down       # roll back the latest applied migration
+npm run migrate -- --down 006_workday_end.sql
 npm run migrate -- --down 005_operations.sql
 ```
 
-> The down path is destructive for `005`; back up first.
+> `006` only restores the previous workday end; the `005` down path is
+> destructive, so back up first.
 
 ---
 

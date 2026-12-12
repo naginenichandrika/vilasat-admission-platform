@@ -82,10 +82,11 @@ Verify:
 
 ```sql
 SELECT version, applied_at FROM schema_migrations ORDER BY version;
--- must include 001..005
+-- must include 001..006
 ```
 
-**Rollback:** `npm run migrate:prod -- --down 005_operations.sql`. This drops
+**Rollback:** `npm run migrate:prod -- --down 006_workday_end.sql` restores the
+previous workday end. `npm run migrate:prod -- --down 005_operations.sql` drops
 operational tables and columns; take a snapshot first. Prefer forward-fix
 migrations for production.
 

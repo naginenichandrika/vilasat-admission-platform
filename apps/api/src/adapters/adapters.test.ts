@@ -46,6 +46,7 @@ test('mock providers never claim live delivery', async () => {
   assert.equal(target.mock, true)
   assert.match(target.key, /^org-1\/.+-brochure_final\.pdf$/)
   assert.equal(target.uploadUrl, null)
+  assert.equal(target.publicUrl, null)
 })
 
 test('integration status is honest about missing live credentials', async () => {

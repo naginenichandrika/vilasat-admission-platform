@@ -374,10 +374,16 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
     if (!config.TELEPHONY_WEBHOOK_SECRET) {
       return reply.code(503).send({ error: 'TELEPHONY_WEBHOOK_SECRET is not configured.' })
     }
-    const secret = request.headers['x-vilasat-webhook-secret']
-    if (typeof secret !== 'string' || secret !== config.TELEPHONY_WEBHOOK_SECRET) {
-      return reply.code(401).send({ error: 'Telephony webhook secret is invalid.' })
+        const signature = request.headers['x-vilasat-webhook-signature']
+
+    if (
+      typeof signature !== 'string' ||
+      !request.rawBody ||
+      !verifySignature(request.rawBody, signature, config.TELEPHONY_WEBHOOK_SECRET)
+    ) {
+      return reply.code(401).send({ error: 'Telephony webhook signature is invalid.' })
     }
+
     const parsed = z.object({
       providerCallId: z.string().min(1).max(200),
       status: z.string().min(1).max(80),

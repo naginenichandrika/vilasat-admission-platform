@@ -198,23 +198,34 @@ async function generateScheduledReports(db: Pool): Promise<number> {
 
 export async function runScheduledWork(db: Pool, logger?: Logger): Promise<SchedulerResult> {
   const client = await db.connect()
-  const lock = await client.query<{ locked: boolean }>('SELECT pg_try_advisory_lock(918273646) AS locked')
-  if (!lock.rows[0]?.locked) {
-    client.release()
-    return { ...emptyResult(), skipped: true }
-  }
+  let locked = false
+
   try {
+    const lock = await client.query<{ locked: boolean }>(
+      'SELECT pg_try_advisory_lock(918273646) AS locked',
+    )
+
+    locked = Boolean(lock.rows[0]?.locked)
+
+    if (!locked) {
+      return { ...emptyResult(), skipped: true }
+    }
+
     const result = emptyResult()
     result.missedFollowUps = await markMissedFollowUps(db)
     result.retryTasks = await materializeRetryTasks(db)
+
     const messages = await processQueuedMessages(db, logger)
     result.messagesSent = messages.messagesSent
     result.messagesSuppressed = messages.messagesSuppressed
     result.messagesFailed = messages.messagesFailed
+
     result.reportsGenerated = await generateScheduledReports(db)
     return result
   } finally {
-    await client.query('SELECT pg_advisory_unlock(918273646)').catch(() => undefined)
+    if (locked) {
+      await client.query('SELECT pg_advisory_unlock(918273646)').catch(() => undefined)
+    }
     client.release()
   }
 }

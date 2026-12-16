@@ -5,7 +5,9 @@ import {
   MessageSquareText, Phone, PhoneCall, Plus, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck,
   Sparkles, Upload, UserRoundPlus, UsersRound, Volume2, X, type LucideIcon,
 } from 'lucide-react'
-import { API_MODE, apiRequest } from './apiClient'
+import { API_MODE, IS_MOCK_QUERY, apiRequest } from './apiClient'
+import { CampaignsPage, CampaignFormModal } from './pages/CampaignsPage'
+import { initialCampaigns, normalizeCampaign, type Campaign } from './pages/campaignsModel'
 import { CollegesPage } from './pages/CollegesPage'
 import { PerformancePage } from './pages/PerformancePage'
 import { StudentsPage } from './pages/StudentsPage'
@@ -231,17 +233,6 @@ interface Appointment {
   status: 'Confirmed' | 'Pending' | 'Completed' | 'Cancelled'
 }
 
-interface Campaign {
-  id: string
-  name: string
-  audience: string
-  language: string
-  status: 'Draft' | 'Scheduled' | 'Demo complete' | 'Paused'
-  calls: number
-  connected: number
-  appointments: number
-}
-
 interface KnowledgeItem {
   id: string
   title: string
@@ -341,12 +332,6 @@ const initialAppointments: Appointment[] = [
   { id: 'a-303', leadId: 'l-103', leadName: 'Lakshmi Narayan', course: 'BCA with AI', date: '2026-11-03', time: '11:00', counselor: 'Priya Nair', type: 'Counselling call', status: 'Confirmed' },
 ]
 
-const initialCampaigns: Campaign[] = [
-  { id: 'ca-1', name: 'October admissions follow-up', audience: 'Website + Meta enquiries', language: 'English, Telugu', status: 'Scheduled', calls: 18, connected: 14, appointments: 3 },
-  { id: 'ca-2', name: 'Engineering enquiries', audience: 'Intermediate college referrals', language: 'Telugu, English', status: 'Demo complete', calls: 11, connected: 9, appointments: 2 },
-  { id: 'ca-3', name: 'Study abroad interest', audience: 'Website form', language: 'English', status: 'Draft', calls: 0, connected: 0, appointments: 0 },
-]
-
 const initialKnowledge: KnowledgeItem[] = [
   { id: 'k-1', title: 'B.Tech Computer Science', category: 'Program & fees', detail: 'Bangalore · eligibility: 12th with PCM, 60% or above · ₹1.8L–₹3.2L per year', status: 'Approved', updated: 'Oct 28, 2026' },
   { id: 'k-2', title: 'MBA admissions', category: 'Program & fees', detail: 'Bangalore and Pune · graduation required · entrance score may be required', status: 'Approved', updated: 'Oct 28, 2026' },
@@ -435,7 +420,7 @@ async function loadApiOrganizationData(organizationId: string): Promise<{ worksp
       leads: Array.isArray(data.leads) ? data.leads : [],
       calls: Array.isArray(data.calls) ? data.calls : [],
       appointments: Array.isArray(data.appointments) ? data.appointments : [],
-      campaigns: Array.isArray(data.campaigns) ? data.campaigns : [],
+      campaigns: Array.isArray(data.campaigns) ? data.campaigns.map(normalizeCampaign) : [],
       knowledge: Array.isArray(data.knowledge) ? data.knowledge : [],
       compliance: data.compliance ?? initialCompliance,
     },
@@ -470,7 +455,7 @@ function readWorkspace(): WorkspaceData {
       }) : initialLeads,
       calls: Array.isArray(value.calls) ? value.calls.map((call) => call.id === 'c-203' ? { ...call, language: 'Telugu' } : call) : initialCalls,
       appointments: Array.isArray(value.appointments) ? value.appointments : initialAppointments,
-      campaigns: Array.isArray(value.campaigns) ? value.campaigns.map((campaign) => campaign.id === 'ca-1' ? { ...campaign, language: 'English, Telugu' } : campaign) : initialCampaigns,
+      campaigns: Array.isArray(value.campaigns) ? value.campaigns.map(normalizeCampaign) : initialCampaigns,
       knowledge: Array.isArray(value.knowledge) ? value.knowledge : initialKnowledge,
       compliance: value.compliance ?? initialCompliance,
     }
@@ -520,7 +505,14 @@ function readWorkspaces(): Record<string, WorkspaceData> {
     if (!workspaces || typeof workspaces !== 'object' || Array.isArray(workspaces)) {
       throw new Error('Stored tenant workspaces are invalid.')
     }
-    return { ...workspaces, [DEMO_ORGANIZATION_ID]: workspaces[DEMO_ORGANIZATION_ID] ?? readWorkspace() }
+    const normalizedWorkspaces: Record<string, WorkspaceData> = {}
+    for (const [orgId, ws] of Object.entries(workspaces)) {
+      normalizedWorkspaces[orgId] = {
+        ...ws,
+        campaigns: Array.isArray(ws?.campaigns) ? ws.campaigns.map(normalizeCampaign) : [],
+      }
+    }
+    return { ...normalizedWorkspaces, [DEMO_ORGANIZATION_ID]: normalizedWorkspaces[DEMO_ORGANIZATION_ID] ?? readWorkspace() }
   } catch (error) {
     console.error('Unable to load local tenant workspaces.', error)
     return { [DEMO_ORGANIZATION_ID]: readWorkspace() }
@@ -698,40 +690,6 @@ function LeadForm({ counselors, onClose, onSave }: {
         </div>
         {error && <div className="login-error">{error}</div>}
         <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary">Save lead</button></div>
-      </form>
-    </Modal>
-  )
-}
-
-function CampaignForm({ onClose, onSave }: { onClose: () => void; onSave: (campaign: Campaign) => void }) {
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    onSave({
-      id: makeId('ca'),
-      name: String(form.get('name') ?? '').trim(),
-      audience: String(form.get('audience') ?? 'Consented eligible leads'),
-      language: String(form.get('language') ?? 'English'),
-      status: 'Draft',
-      calls: 0,
-      connected: 0,
-      appointments: 0,
-    })
-  }
-  return (
-    <Modal title="Create campaign" subtitle="Create a draft and review its eligible audience before running a demo." onClose={onClose}>
-      <form onSubmit={submit}>
-        <div className="form-grid">
-          <div className="field full"><label htmlFor="campaign-name">Campaign name</label><input id="campaign-name" name="name" required placeholder="November admissions follow-up" /></div>
-          <div className="field"><label htmlFor="campaign-audience">Audience</label>
-            <select id="campaign-audience" name="audience"><option>Consented eligible leads</option><option>Engineering enquiries</option><option>Study abroad interest</option><option>Website form leads</option></select>
-          </div>
-          <div className="field"><label htmlFor="campaign-language">Call language</label>
-            <select id="campaign-language" name="language"><option>Telugu</option><option>English</option><option>English, Telugu</option></select>
-          </div>
-          <div className="field full"><label className="check-field"><input type="checkbox" required /><span>I understand this local demo will not place real phone calls.</span></label></div>
-        </div>
-        <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button button-primary">Create draft</button></div>
       </form>
     </Modal>
   )
@@ -1399,7 +1357,20 @@ function App() {
   const [organizations, setOrganizations] = useState<Organization[]>(() => API_MODE ? [] : readOrganizations())
   const [team, setTeam] = useState<TeamMember[]>(() => API_MODE ? [] : readTeam())
   const [invitations, setInvitations] = useState<TeamInvitation[]>([])
-  const [session, setSession] = useState<DemoSession | null>(() => API_MODE ? null : readSession())
+  const [session, setSession] = useState<DemoSession | null>(() => {
+    if (API_MODE) return null
+    const existing = readSession()
+    if (existing) return existing
+    if (IS_MOCK_QUERY) {
+      return {
+        role: 'Admin',
+        organizationId: DEMO_ORGANIZATION_ID,
+        name: 'Ananya Sharma',
+        email: 'admin@vilasat.ai',
+      }
+    }
+    return null
+  })
   const [apiUsage, setApiUsage] = useState<ApiUsage | null>(null)
   const [platformAnalytics, setPlatformAnalytics] = useState<PlatformAnalytics | null>(null)
   const [platformPayments, setPlatformPayments] = useState<PlatformPayment[]>([])
@@ -1422,7 +1393,7 @@ function App() {
     }))
   }
   const [page, setPage] = useState<PageKey>(() => {
-    const key = window.location.hash.replace('#/', '') as PageKey
+    const key = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
     return navigation.some((item) => item.key === key) ? key : 'overview'
   })
   const [toast, setToast] = useState('')
@@ -1563,7 +1534,7 @@ function App() {
 
   useEffect(() => {
     const onHashChange = () => {
-      const key = window.location.hash.replace('#/', '') as PageKey
+      const key = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
       const roleNavigation = user === 'Counselor' ? counselorNavigation : user === 'Super Admin' ? navigation : adminNavigation
       const allowedNavigation = API_MODE && user === 'Super Admin'
         ? roleNavigation.filter((item) => ['organizations', 'platform-analytics', 'payments', 'revenue'].includes(item.key))
@@ -1964,7 +1935,7 @@ function App() {
       ...previous,
       calls: [record, ...previous.calls],
       campaigns: previous.campaigns.map((campaign) => campaign.name === record.campaign
-        ? { ...campaign, status: 'Demo complete', calls: campaign.calls + 1, connected: campaign.connected + 1, appointments: campaign.appointments + 1 }
+        ? { ...campaign, status: 'Completed', calls: campaign.calls + 1, connected: campaign.connected + 1, appointments: campaign.appointments + 1, totalLeads: campaign.totalLeads + 1 }
         : campaign),
       leads: previous.leads.map((lead) => lead.id === record.leadId ? { ...lead, status: 'Callback requested' } : lead),
       appointments: [{
@@ -1992,7 +1963,7 @@ function App() {
   const saveCampaign = (campaign: Campaign) => {
     setWorkspace((previous) => ({ ...previous, campaigns: [campaign, ...previous.campaigns] }))
     setModal(null)
-    setToast('Campaign draft created. Review eligible leads and compliance before use.')
+    setToast('Campaign created successfully!')
   }
 
   const saveAppointment = (appointment: Appointment) => {
@@ -2215,7 +2186,27 @@ function App() {
             ? <CounselorOverview counselorName={counselorName} leads={roleLeads} calls={roleCalls} appointments={roleAppointments} onNavigate={navigate} onTestCall={() => showCallDemo()} onBook={() => setModal('appointment')} />
             : <Overview workspace={workspace} connectRate={connectRate} isSuperAdmin={user === 'Super Admin'} greeting={session?.name ?? activeOrganization.ownerName} onNavigate={navigate} onImport={() => fileInput.current?.click()} onTestCall={() => showCallDemo()} onNewCampaign={() => setModal('campaign')} onBook={() => setModal('appointment')} />)}
           {activePage === 'leads' && <LeadsPage leads={filteredLeads} total={roleLeads.length} sources={Array.from(new Set(roleLeads.map((lead) => lead.source)))} counselors={activeCounselors.map((member) => member.name)} query={query} setQuery={setQuery} statusFilter={statusFilter} setStatusFilter={setStatusFilter} sourceFilter={sourceFilter} setSourceFilter={setSourceFilter} canManage={user !== 'Counselor'} onAssign={(id, name) => updateLead(id, { assignedCounselor: name || undefined })} onAdd={() => setModal('lead')} onImport={() => fileInput.current?.click()} onExport={exportLeads} onSelect={(lead) => { setSelectedLead(lead); setModal('lead-detail') }} />}
-          {activePage === 'campaigns' && <CampaignsPage campaigns={workspace.campaigns} eligibleCount={consentedLeads.length} onNew={() => setModal('campaign')} onRun={(campaign) => showCallDemo(undefined, campaign.name)} />}
+          {activePage === 'campaigns' && (
+            <CampaignsPage
+              campaigns={workspace.campaigns}
+              eligibleCount={consentedLeads.length}
+              onNew={() => setModal('campaign')}
+              onUpdate={(updated) => setWorkspace((previous) => ({
+                ...previous,
+                campaigns: previous.campaigns.map((item) => (item.id === updated.id ? updated : item)),
+              }))}
+              onStatusChange={(id, nextStatus) => setWorkspace((previous) => ({
+                ...previous,
+                campaigns: previous.campaigns.map((item) => (item.id === id ? { ...item, status: nextStatus, updatedAt: new Date().toISOString() } : item)),
+              }))}
+              onDelete={(id) => setWorkspace((previous) => ({
+                ...previous,
+                campaigns: previous.campaigns.filter((item) => item.id !== id),
+              }))}
+              onRun={(campaign) => showCallDemo(undefined, campaign.name)}
+              onNotify={(msg) => setToast(msg)}
+            />
+          )}
           {activePage === 'calls' && <CallsPage calls={roleCalls.filter((call) => !callSearch || `${call.leadName} ${call.summary} ${call.outcome}`.toLowerCase().includes(callSearch.toLowerCase()))} query={callSearch} setQuery={setCallSearch} onTestCall={() => showCallDemo()} />}
           {activePage === 'appointments' && <AppointmentsPage appointments={roleAppointments.filter((item) => appointmentFilter === 'All' || item.status === appointmentFilter)} filter={appointmentFilter} setFilter={setAppointmentFilter} onNew={() => setModal('appointment')} onStatus={(id, status) => setWorkspace((previous) => ({ ...previous, appointments: previous.appointments.map((item) => item.id === id ? { ...item, status } : item) }))} />}
           {activePage === 'knowledge' && <KnowledgePage items={workspace.knowledge} query={knowledgeQuery} setQuery={setKnowledgeQuery} answer={knowledgeAnswer} setAnswer={setKnowledgeAnswer} canManage={user !== 'Counselor'} onNew={() => setModal('knowledge')} onApprove={(id) => { setWorkspace((previous) => ({ ...previous, knowledge: previous.knowledge.map((item) => item.id === id ? { ...item, status: 'Approved' } : item) })); setToast('Information approved for the demo knowledge base.') }} />}
@@ -2239,7 +2230,7 @@ function App() {
       <input ref={fileInput} type="file" accept=".csv,text/csv" hidden onChange={(event) => void handleImport(event.target.files?.[0])} />
       {toast && <div role="status" className="toast">{toast}</div>}
       {modal === 'lead' && <LeadForm counselors={activeCounselors.map((member) => member.name)} onClose={() => setModal(null)} onSave={saveLead} />}
-      {modal === 'campaign' && <CampaignForm onClose={() => setModal(null)} onSave={saveCampaign} />}
+      {modal === 'campaign' && <CampaignFormModal mode="create" existingCampaigns={workspace.campaigns} onClose={() => setModal(null)} onSave={saveCampaign} />}
       {modal === 'appointment' && <AppointmentForm leads={user === 'Counselor' ? roleLeads : workspace.leads} counselors={activeCounselors.map((member) => member.name)} counselor={user === 'Counselor' ? counselorName : undefined} onClose={() => setModal(null)} onSave={saveAppointment} />}
       {modal === 'knowledge' && user !== 'Counselor' && <KnowledgeForm onClose={() => setModal(null)} onSave={saveKnowledge} />}
       {modal === 'call' && selectedLead && <CallSimulator lead={selectedLead} campaign={callCampaign} organizationName={activeOrganization.name} onClose={() => setModal(null)} onComplete={completeCall} />}
@@ -2417,34 +2408,6 @@ function LeadsPage({ leads, total, sources, counselors, query, setQuery, statusF
         </table>
         {!leads.length && <EmptyState title="No leads match these filters" detail="Clear your search or import a consented student lead." />}
       </div><div className="table-foot"><span>Phone numbers are masked in the lead list.</span><span>CSV import supports name, phone and consent columns.</span></div></div>
-    </>
-  )
-}
-
-function CampaignsPage({ campaigns, eligibleCount, onNew, onRun }: {
-  campaigns: Campaign[]
-  eligibleCount: number
-  onNew: () => void
-  onRun: (campaign: Campaign) => void
-}) {
-  return (
-    <>
-      <PageIntro eyebrow="Outbound outreach" title="Calling campaigns" description="Prepare a targeted follow-up. Every live campaign should use consented leads, approved information and configured calling hours." actions={<button type="button" className="button button-primary" onClick={onNew}><Plus size={15} />New campaign</button>} />
-      <div className="demo-banner"><ShieldCheck size={16} /><span>Campaign actions on this page are previews only. Running a demo adds one simulated call to the call history; it does not dial the selected lead.</span></div>
-      <div className="grid campaign-grid">
-        {campaigns.map((campaign) => {
-          const progress = campaign.calls ? Math.min(100, Math.round((campaign.connected / campaign.calls) * 100)) : 0
-          return <section className="panel campaign-card" key={campaign.id}>
-            <div className="campaign-top"><div><h3>{campaign.name}</h3><p>{campaign.audience}</p></div><Badge>{campaign.status}</Badge></div>
-            <div className="muted" style={{ fontSize: 10 }}>Languages: {campaign.language}</div>
-            <div className="progress-track"><div className="progress-fill" style={{ width: `${progress}%` }} /></div>
-            <div className="muted" style={{ fontSize: 10 }}>{campaign.calls ? `${campaign.connected} of ${campaign.calls} connected · ${progress}%` : 'Not started'}</div>
-            <div className="campaign-metrics"><div className="campaign-metric"><strong>{campaign.calls}</strong><span>Demo attempts</span></div><div className="campaign-metric"><strong>{campaign.connected}</strong><span>Connected</span></div><div className="campaign-metric"><strong>{campaign.appointments}</strong><span>Appointments</span></div></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, gap: 8 }}><span className="muted" style={{ fontSize: 10 }}><CheckCircle2 size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />{eligibleCount} consented leads available</span><button type="button" className="button button-secondary button-small" disabled={eligibleCount === 0} onClick={() => onRun(campaign)}><PhoneCall size={13} />Run one demo</button></div>
-          </section>
-        })}
-      </div>
-      {!campaigns.length && <EmptyState title="No campaigns created" detail="Create a draft to organize student follow-up." />}
     </>
   )
 }

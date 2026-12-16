@@ -33,7 +33,15 @@ export function ApiRequired() {
 }
 
 export function Notice({ kind = 'info', children }: { kind?: 'info' | 'warning' | 'success' | 'error'; children: ReactNode }) {
-  return <div className={`notice notice-${kind}`} role={kind === 'error' ? 'alert' : undefined}>{children}</div>
+  return (
+    <div
+      className={`notice notice-${kind}`}
+      role={kind === 'error' ? 'alert' : 'status'}
+      aria-live={kind === 'error' ? 'assertive' : 'polite'}
+    >
+      {children}
+    </div>
+  )
 }
 
 export function ErrorNotice({ message, onRetry }: { message: string; onRetry?: () => void }) {
@@ -86,11 +94,11 @@ export function EmptyPanel({ title, detail }: { title: string; detail: string })
 const STATUS_TONES: Record<string, string> = {
   Interested: 'badge-green', Admitted: 'badge-green', Eligible: 'badge-green', Completed: 'badge-green',
   connected: 'badge-green', answered: 'badge-green', active: 'badge-green', sent: 'badge-green',
-  'Callback requested': 'badge-blue', Contacted: 'badge-blue', Scheduled: 'badge-blue',
+  'Callback requested': 'badge-gold', 'Follow-up': 'badge-gold', Contacted: 'badge-blue', Scheduled: 'badge-blue',
   scheduled: 'badge-blue', pending: 'badge-blue', queued: 'badge-blue', in_progress: 'badge-blue',
-  New: 'badge-gray', draft: 'badge-gray', none: 'badge-gray', cancelled: 'badge-gray', archived: 'badge-gray',
-  'Not interested': 'badge-red', 'Opted out': 'badge-red', Unresolved: 'badge-red',
-  failed: 'badge-red', missed: 'badge-red', no_answer: 'badge-red', error: 'badge-red',
+  New: 'badge-blue', draft: 'badge-gray', none: 'badge-gray', cancelled: 'badge-gray', archived: 'badge-gray',
+  'Not interested': 'badge-red', 'Not Interested': 'badge-red', 'Opted out': 'badge-red', Unresolved: 'badge-red',
+  'Not Answered': 'badge-purple', failed: 'badge-red', missed: 'badge-red', no_answer: 'badge-purple', error: 'badge-red',
   paused: 'badge-gold', unresolved: 'badge-gold', suppressed: 'badge-gold', holiday: 'badge-gold',
 }
 

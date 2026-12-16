@@ -1,10 +1,23 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Plug, RefreshCw, Send } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Activity, CheckCircle2, History, Plug, RefreshCw, RotateCcw, Search, Send, Webhook } from 'lucide-react'
 import { apiRequest } from '../apiClient'
 import {
-  ApiRequired, Badge, ErrorNotice, Loading, Notice, PageHeader,
+  Badge, ErrorNotice, Loading, Notice, PageHeader,
   errorMessage, formatDateTime,
 } from './common'
+import {
+  localCheckIntegrationHealth,
+  localCreateIntegration,
+  localGetAdapterStatus,
+  localListIntegrationActivities,
+  localListIntegrations,
+  localListWebhookEvents,
+  localRetryWebhookEvent,
+  localSimulateMetaLead,
+  localUpdateIntegrationStatus,
+  type LocalIntegrationActivity,
+  type LocalWebhookEvent,
+} from './integrationsLocalStore'
 
 interface AdapterStatus {
   provider: string
@@ -20,6 +33,7 @@ interface Integration {
   status: string
   config: Record<string, unknown>
   lastSyncedAt: string | null
+  lastCheckedAt?: string | null
   lastError: string | null
   createdAt: string
   updatedAt: string
@@ -32,20 +46,52 @@ const WEBHOOKS = [
   { label: 'Telephony', path: 'POST /v1/webhooks/telephony', verify: 'Header x-vilasat-webhook-secret' },
 ]
 
+function integrationStatusTone(status: string): string {
+  const lower = status.toLowerCase()
+  if (lower === 'connected') return 'sm-pill-green'
+  if (lower === 'error') return 'sm-pill-red'
+  if (lower === 'archived') return 'sm-pill-gray'
+  return 'sm-pill-amber'
+}
+
+function webhookStatusTone(status: LocalWebhookEvent['status']): string {
+  if (status === 'Processed') return 'sm-pill-green'
+  if (status === 'Failed') return 'sm-pill-red'
+  return 'sm-pill-blue'
+}
+
+function activityTone(type: LocalIntegrationActivity['type']): string {
+  if (type === 'lead_created' || type === 'counsellor_assigned' || type === 'event_processed') return 'sm-pill-green'
+  if (type === 'webhook_received' || type === 'message_queued') return 'sm-pill-blue'
+  return 'sm-pill-amber'
+}
+
 export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; canManage: boolean }) {
   const [adapters, setAdapters] = useState<Record<string, AdapterStatus>>({})
   const [providerErrors, setProviderErrors] = useState<Record<string, string | null>>({})
   const [integrations, setIntegrations] = useState<Integration[]>([])
+  const [webhookEvents, setWebhookEvents] = useState<LocalWebhookEvent[]>([])
+  const [activities, setActivities] = useState<LocalIntegrationActivity[]>([])
+  const [eventQuery, setEventQuery] = useState('')
+  const [eventStatusFilter, setEventStatusFilter] = useState<'All' | LocalWebhookEvent['status']>('All')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
   const load = useCallback(async () => {
-    if (!apiMode) return
     setLoading(true)
     setError(null)
     try {
+      if (!apiMode) {
+        const statusResult = localGetAdapterStatus()
+        setAdapters(statusResult.adapters)
+        setProviderErrors(statusResult.providers)
+        setIntegrations(canManage ? localListIntegrations() : [])
+        setWebhookEvents(localListWebhookEvents())
+        setActivities(localListIntegrationActivities())
+        return
+      }
       const [statusResult, integrationResult] = await Promise.all([
         apiRequest<{ adapters: Record<string, AdapterStatus>; providers: Record<string, string | null> }>('/v1/integrations/status'),
         canManage ? apiRequest<{ integrations: Integration[] }>('/v1/integrations') : Promise.resolve({ integrations: [] }),
@@ -64,11 +110,17 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
 
   const toast = useCallback((value: string) => {
     setMessage(value)
-    window.setTimeout(() => setMessage(null), 7000)
+    window.setTimeout(() => setMessage((current) => (current === value ? null : current)), 7000)
   }, [])
 
   async function updateStatus(integration: Integration, status: string) {
     try {
+      if (!apiMode) {
+        localUpdateIntegrationStatus(integration.id, status)
+        await load()
+        toast(`${integration.name} marked ${status} in local demo storage (no external provider connected).`)
+        return
+      }
       await apiRequest(`/v1/integrations/${integration.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
@@ -80,7 +132,45 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
     }
   }
 
-  if (!apiMode) return <><PageHeader eyebrow="Provider activation" title="Integrations" description="Adapter status and webhook configuration." /><ApiRequired /></>
+  function runHealthCheck(integrationId?: string) {
+    if (apiMode) {
+      void load()
+      return
+    }
+    try {
+      const result = localCheckIntegrationHealth(integrationId)
+      setIntegrations(result.integrations)
+      setActivities(localListIntegrationActivities())
+      toast(result.summary)
+    } catch (checkError) {
+      setError(errorMessage(checkError))
+    }
+  }
+
+  function retryFailedEvent(eventId: string) {
+    if (apiMode) return
+    setError(null)
+    try {
+      const result = localRetryWebhookEvent(eventId)
+      setWebhookEvents(result.events)
+      setActivities(localListIntegrationActivities())
+      toast(`Simulated retry succeeded for ${result.event.eventName} (${result.event.source}).`)
+    } catch (retryError) {
+      setError(errorMessage(retryError))
+    }
+  }
+
+  const filteredEvents = useMemo(() => {
+    const needle = eventQuery.trim().toLowerCase()
+    return webhookEvents.filter((evt) => {
+      const matchesQuery = !needle
+        || evt.eventName.toLowerCase().includes(needle)
+        || evt.source.toLowerCase().includes(needle)
+        || evt.detail.toLowerCase().includes(needle)
+      const matchesStatus = eventStatusFilter === 'All' || evt.status === eventStatusFilter
+      return matchesQuery && matchesStatus
+    })
+  }, [webhookEvents, eventQuery, eventStatusFilter])
 
   return (
     <>
@@ -115,28 +205,71 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       </Notice>
 
       {canManage && (
-        <section className="panel" style={{ marginTop: 16 }}>
+        <section className="panel" style={{ marginTop: 16 }} data-testid="integration-health-monitor">
           <div className="section-head">
-            <h2><Plug size={18} /> Organization integrations</h2>
-            <button type="button" className="button button-primary button-small" onClick={() => setShowCreate(true)}>Add integration</button>
+            <h2><Plug size={18} /> Integration Health Monitor</h2>
+            <div className="in-head-actions">
+              {!apiMode && (
+                <button type="button" className="button button-secondary button-small" onClick={() => runHealthCheck()}>
+                  <CheckCircle2 size={14} /> Check All Status
+                </button>
+              )}
+              <button type="button" className="button button-primary button-small" onClick={() => setShowCreate(true)}>Add integration</button>
+            </div>
           </div>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Name</th><th>Provider</th><th>Status</th><th>Last sync</th><th>Last error</th><th></th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Provider</th>
+                  <th>Status</th>
+                  <th>Last checked</th>
+                  <th>Last sync</th>
+                  <th>Last error</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
               <tbody>
                 {integrations.map((integration) => (
                   <tr key={integration.id}>
-                    <td><strong>{integration.name}</strong><span className="lead-phone">{Object.keys(integration.config ?? {}).join(', ') || 'No configuration keys'}</span></td>
+                    <td>
+                      <strong>{integration.name}</strong>
+                      <span className="lead-phone">{Object.keys(integration.config ?? {}).join(', ') || 'No configuration keys'}</span>
+                    </td>
                     <td>{integration.provider}</td>
-                    <td><Badge value={integration.status} /></td>
+                    <td>
+                      <span className={`sm-pill ${integrationStatusTone(integration.status)}`}>
+                        <span className="in-status-dot" />
+                        {integration.status}
+                      </span>
+                    </td>
+                    <td>{formatDateTime(integration.lastCheckedAt ?? integration.updatedAt)}</td>
                     <td>{formatDateTime(integration.lastSyncedAt)}</td>
                     <td>{integration.lastError ?? '—'}</td>
                     <td>
-                      <select className="filter-select" aria-label={`Status for ${integration.name}`} value={integration.status} onChange={(event) => void updateStatus(integration, event.target.value)}>
-                        <option value="disconnected">disconnected</option>
-                        <option value="connected">connected</option>
-                        <option value="error">error</option>
-                      </select>
+                      <div className="in-row-actions">
+                        <select
+                          className="filter-select"
+                          aria-label={`Status for ${integration.name}`}
+                          value={integration.status}
+                          onChange={(event) => void updateStatus(integration, event.target.value)}
+                        >
+                          <option value="connected">Connected</option>
+                          <option value="disconnected">Disconnected</option>
+                          <option value="archived">Archived</option>
+                          <option value="error">Error</option>
+                        </select>
+                        {!apiMode && (
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            onClick={() => runHealthCheck(integration.id)}
+                          >
+                            Check Status
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -145,6 +278,120 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
             {integrations.length === 0 && !loading && <p className="muted" style={{ padding: 16 }}>No integrations configured for this organization.</p>}
           </div>
         </section>
+      )}
+
+      {!apiMode && (
+        <div className="in-split-grid" style={{ marginTop: 16 }}>
+          {/* Webhook Event Logs & Failed Event Retry */}
+          <section className="panel" data-testid="webhook-event-logs">
+            <div className="section-head">
+              <h2><Webhook size={18} /> Webhook Event Logs</h2>
+              <span className="muted">{filteredEvents.length} of {webhookEvents.length} events</span>
+            </div>
+
+            <div className="in-filter-row">
+              <div className="in-search-wrap">
+                <Search size={14} className="in-search-icon" aria-hidden="true" />
+                <input
+                  aria-label="Search webhook events"
+                  className="in-search-input"
+                  value={eventQuery}
+                  onChange={(e) => setEventQuery(e.target.value)}
+                  placeholder="Search event, source, or detail..."
+                />
+              </div>
+              <select
+                aria-label="Filter webhook events by status"
+                className="filter-select"
+                value={eventStatusFilter}
+                onChange={(e) => setEventStatusFilter(e.target.value as 'All' | LocalWebhookEvent['status'])}
+              >
+                <option value="All">All Statuses</option>
+                <option value="Received">Received</option>
+                <option value="Processed">Processed</option>
+                <option value="Failed">Failed</option>
+              </select>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Event</th>
+                    <th>Source</th>
+                    <th>Date &amp; Time</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEvents.map((evt) => (
+                    <tr key={evt.id}>
+                      <td>
+                        <strong>{evt.eventName}</strong>
+                        <span className="lead-phone">{evt.detail}</span>
+                      </td>
+                      <td>{evt.source}</td>
+                      <td>{formatDateTime(evt.retriedAt || evt.receivedAt)}</td>
+                      <td>
+                        <span className={`sm-pill ${webhookStatusTone(evt.status)}`}>{evt.status}</span>
+                      </td>
+                      <td>
+                        {evt.status === 'Failed' ? (
+                          <button
+                            type="button"
+                            className="button button-secondary button-small"
+                            onClick={() => retryFailedEvent(evt.id)}
+                          >
+                            <RotateCcw size={13} /> Retry
+                          </button>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {filteredEvents.length === 0 && (
+                <p className="muted" style={{ padding: 16 }}>No webhook events match your current filters.</p>
+              )}
+            </div>
+          </section>
+
+          {/* Integration Activity Timeline */}
+          <section className="panel" data-testid="integration-activity-timeline">
+            <div className="section-head">
+              <h2><History size={18} /> Integration Activity Timeline</h2>
+              <span className="muted">{activities.length} recent</span>
+            </div>
+
+            {activities.length === 0 ? (
+              <p className="muted">No demo integration activities recorded yet.</p>
+            ) : (
+              <div className="sm-timeline">
+                {activities.slice(0, 12).map((act) => (
+                  <div key={act.id} className="sm-timeline-item">
+                    <div className="sm-timeline-dot" />
+                    <div className="sm-timeline-body">
+                      <div className="sm-timeline-head">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <strong>{act.title}</strong>
+                          <span className={`sm-pill ${activityTone(act.type)}`}>
+                            <Activity size={10} style={{ marginRight: 3 }} aria-hidden="true" />
+                            {act.source}
+                          </span>
+                        </div>
+                        <span className="muted">{formatDateTime(act.occurredAt)}</span>
+                      </div>
+                      <p className="sm-note-text">{act.description}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       <section className="panel" style={{ marginTop: 16 }}>
@@ -162,14 +409,15 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
         </p>
       </section>
 
-      {canManage && <SimulatorPanel onSuccess={(text) => { toast(text); void load() }} onError={setError} />}
+      {canManage && <SimulatorPanel apiMode={apiMode} onSuccess={(text) => { toast(text); void load() }} onError={setError} />}
 
-      {showCreate && <IntegrationForm onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); void load(); toast('Integration saved. Connect it after supplying credentials.') }} onError={setError} />}
+      {showCreate && <IntegrationForm apiMode={apiMode} onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); void load(); toast(apiMode ? 'Integration saved. Connect it after supplying credentials.' : 'Integration saved in local demo storage.') }} onError={setError} />}
     </>
   )
 }
 
-function IntegrationForm({ onClose, onSaved, onError }: {
+function IntegrationForm({ apiMode, onClose, onSaved, onError }: {
+  apiMode: boolean
   onClose: () => void
   onSaved: () => void
   onError: (message: string) => void
@@ -192,6 +440,11 @@ function IntegrationForm({ onClose, onSaved, onError }: {
       return
     }
     try {
+      if (!apiMode) {
+        localCreateIntegration({ provider, name, config: parsed })
+        onSaved()
+        return
+      }
       await apiRequest('/v1/integrations', {
         method: 'POST',
         body: JSON.stringify({ provider, name, config: parsed, status: 'disconnected' }),
@@ -231,24 +484,48 @@ function IntegrationForm({ onClose, onSaved, onError }: {
   )
 }
 
-function SimulatorPanel({ onSuccess, onError }: { onSuccess: (message: string) => void; onError: (message: string) => void }) {
+function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onSuccess: (message: string) => void; onError: (message: string) => void }) {
   const [externalId, setExternalId] = useState(() => `sim-${Date.now()}`)
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
   const [city, setCity] = useState('')
   const [sending, setSending] = useState(false)
+  const [localResult, setLocalResult] = useState<{ kind: 'success' | 'warning'; text: string } | null>(null)
 
   async function submit() {
     setSending(true)
+    setLocalResult(null)
     try {
-      const result = await apiRequest<{ studentId: string | null; duplicate: boolean }>('/v1/integrations/meta/simulate', {
-        method: 'POST',
-        body: JSON.stringify({ externalId, fullName, phone, city: city || undefined }),
-      })
-      onSuccess(result.duplicate ? 'Simulated Meta lead matched an existing student (deduplicated).' : 'Simulated Meta lead imported through the same path as the real webhook.')
+      if (apiMode) {
+        const result = await apiRequest<{ studentId: string | null; duplicate: boolean }>('/v1/integrations/meta/simulate', {
+          method: 'POST',
+          body: JSON.stringify({ externalId, fullName, phone, city: city || undefined }),
+        })
+        onSuccess(result.duplicate
+          ? 'Simulated Meta lead matched an existing student (deduplicated).'
+          : 'Simulated Meta lead imported through the same path as the real webhook.')
+      } else {
+        const result = localSimulateMetaLead({ externalId, fullName, phone, city: city || undefined })
+        if (result.duplicate) {
+          const msg = result.assignedCounsellorName
+            ? `Simulated Meta lead matched an existing student (deduplicated). Assigned counsellor: ${result.assignedCounsellorName}.`
+            : 'Simulated Meta lead matched an existing student (deduplicated).'
+          setLocalResult({ kind: 'success', text: msg })
+          onSuccess(msg)
+        } else if (result.noCounsellorAvailable || !result.assignedCounsellorName) {
+          const msg = 'Lead created in local demo Students list, but no active counsellor is available for automatic assignment.'
+          setLocalResult({ kind: 'warning', text: msg })
+          onSuccess(msg)
+        } else {
+          const msg = `Simulated Meta lead imported and auto-assigned to ${result.assignedCounsellorName} (workload-based assignment).`
+          setLocalResult({ kind: 'success', text: msg })
+          onSuccess(msg)
+        }
+      }
       setExternalId(`sim-${Date.now()}`)
       setFullName('')
       setPhone('')
+      setCity('')
     } catch (simulateError) {
       onError(errorMessage(simulateError))
     } finally {
@@ -257,9 +534,10 @@ function SimulatorPanel({ onSuccess, onError }: { onSuccess: (message: string) =
   }
 
   return (
-    <section className="panel" style={{ marginTop: 16 }}>
+    <section className="panel" style={{ marginTop: 16 }} data-testid="meta-lead-simulator">
       <div className="section-head"><h2><Send size={18} /> Meta lead simulator (development only)</h2></div>
-      <p className="field-hint">Exercises deduplication, consent defaults and automatic assignment without a Meta app. Disabled in production.</p>
+      <p className="field-hint">Exercises deduplication, consent defaults, and workload-based automatic counsellor assignment in local demo mode.</p>
+      {localResult && <Notice kind={localResult.kind}>{localResult.text}</Notice>}
       <div className="form-grid">
         <div className="field"><label htmlFor="sim-external">External lead id</label><input id="sim-external" value={externalId} onChange={(event) => setExternalId(event.target.value)} /></div>
         <div className="field"><label htmlFor="sim-name">Full name</label><input id="sim-name" value={fullName} onChange={(event) => setFullName(event.target.value)} /></div>

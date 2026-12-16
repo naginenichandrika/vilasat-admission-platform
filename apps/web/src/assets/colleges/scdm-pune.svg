@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-label="Sahyadri College of Design and Media Campus">
+  <defs>
+    <linearGradient id="sky4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="100%" stop-color="#fffbeb"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#sky4)"/>
+  <path d="M0 245 Q170 205 330 240 T640 225 L640 290 L0 290 Z" fill="#a7f3d0" opacity="0.65"/>
+  <rect y="274" width="640" height="86" fill="#bbf7d0"/>
+  <rect y="304" width="640" height="56" fill="#e2e8f0"/>
+  <!-- Architectural Design Campus -->
+  <rect x="115" y="114" width="410" height="172" rx="12" fill="#ffffff" stroke="#d97706" stroke-width="2"/>
+  <rect x="135" y="134" width="160" height="106" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="2"/>
+  <rect x="315" y="134" width="190" height="56" rx="8" fill="#e0e7ff" stroke="#818cf8" stroke-width="2"/>
+  <rect x="315" y="204" width="190" height="82" rx="6" fill="#4f46e5"/>
+  <rect x="368" y="218" width="84" height="68" rx="4" fill="#c7d2fe"/>
+  <rect x="160" y="156" width="110" height="22" rx="4" fill="#fb923c" opacity="0.7"/>
+  <rect x="160" y="192" width="110" height="22" rx="4" fill="#f59e0b" opacity="0.7"/>
+  <circle cx="70" cy="242" r="28" fill="#16a34a"/>
+  <circle cx="570" cy="242" r="28" fill="#22c55e"/>
+</svg>

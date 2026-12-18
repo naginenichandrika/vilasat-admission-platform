@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { apiRequest } from '../../apiClient'
 import { resolveStudentName } from '../studentProfileHelpers'
 import {
@@ -126,7 +126,7 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
     })
 
     render(<StudentsPage apiMode={true} canManage={true} />)
-    expect(await screen.findByText('No students found')).toBeInTheDocument()
+    expect(await screen.findByText('No matching students found')).toBeInTheDocument()
   })
 
   it('shows API error with Retry, recovers on retry, and does not emit false success toast on failed refresh', async () => {
@@ -152,6 +152,7 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
 
     render(<StudentsPage apiMode={true} canManage={true} />)
     expect(await screen.findByText('Ananya Reddy')).toBeInTheDocument()
+    expect(screen.getByText('9876543210')).toBeInTheDocument()
 
     failStudents = true
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
@@ -159,16 +160,67 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Students API timeout')
     expect(screen.queryByText(/student records and summary counts refreshed/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Ananya Reddy')).toBeInTheDocument()
+    expect(screen.getByText('9876543210')).toBeInTheDocument()
 
     failStudents = false
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await waitFor(() => {
       expect(screen.queryByText('Students API timeout')).not.toBeInTheDocument()
     })
+    expect(await screen.findByText(/student records and summary counts refreshed/i)).toBeInTheDocument()
+    expect(screen.getByText('Ananya Reddy')).toBeInTheDocument()
   })
 
-  it('shows non-blocking metadata warning with Retry when colleges or counsellors fail to load', async () => {
+  it('clears prior success toast, preserves student rows, and recovers when network fails during refresh', async () => {
+    let rejectStudents = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.includes('/v1/students')) {
+        if (rejectStudents) {
+          return Promise.reject(new Error('Network offline'))
+        }
+        return Promise.resolve(
+          jsonResponse({
+            students: [sampleStudentPayload],
+            total: 1,
+            summary: { total: 1, interested: 1, followUp: 0, notAnswered: 0 },
+          }),
+        )
+      }
+      if (url.includes('/v1/colleges')) return Promise.resolve(jsonResponse({ colleges: [] }))
+      if (url.includes('/v1/assignable-counsellors')) return Promise.resolve(jsonResponse({ counsellors: [] }))
+      return Promise.resolve(jsonResponse({ adapters: {} }))
+    })
+
+    render(<StudentsPage apiMode={true} canManage={true} />)
+    expect(await screen.findByText('Ananya Reddy')).toBeInTheDocument()
+
+    // First refresh succeeds and shows the success toast
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+    expect(await screen.findByText(/student records and summary counts refreshed/i)).toBeInTheDocument()
+
+    // Second refresh rejects at network level
+    rejectStudents = true
+    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/could not connect to the api/i)
+    expect(screen.queryByText(/student records and summary counts refreshed/i)).not.toBeInTheDocument()
+    expect(screen.getByText('Ananya Reddy')).toBeInTheDocument()
+
+    // Retry succeeds and clears the error alert
+    rejectStudents = false
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
+    expect(screen.getByText('Ananya Reddy')).toBeInTheDocument()
+  })
+
+  it('shows non-blocking metadata warning with Retry when /v1/colleges fails and loads college dropdown options after retry', async () => {
     let failMeta = true
+    let collegeCalls = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.includes('/v1/students')) {
@@ -181,9 +233,17 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
         )
       }
       if (url.includes('/v1/colleges')) {
+        collegeCalls += 1
         return failMeta
           ? Promise.resolve(jsonResponse({ error: 'Colleges down' }, 500))
-          : Promise.resolve(jsonResponse({ colleges: [{ id: 'col-1', name: 'NIT Warangal', city: 'Warangal', state: 'Telangana', courses: [] }] }))
+          : Promise.resolve(
+              jsonResponse({
+                colleges: [
+                  { id: 'col-1', name: 'NIT Warangal', city: 'Warangal', state: 'Telangana', courses: [] },
+                  { id: 'col-2', name: 'IIT Hyderabad', city: 'Hyderabad', state: 'Telangana', courses: [] },
+                ],
+              }),
+            )
       }
       if (url.includes('/v1/assignable-counsellors')) {
         return Promise.resolve(jsonResponse({ counsellors: [] }))
@@ -193,13 +253,25 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
 
     render(<StudentsPage apiMode={true} canManage={true} />)
     expect(await screen.findByText('Ananya Reddy')).toBeInTheDocument()
-    expect(await screen.findByText(/could not load colleges/i)).toBeInTheDocument()
+    expect(screen.getByText('9876543210')).toBeInTheDocument()
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/could not load colleges/i)
+    expect(collegeCalls).toBe(1)
 
     failMeta = false
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await waitFor(() => {
       expect(screen.queryByText(/could not load colleges/i)).not.toBeInTheDocument()
     })
+    expect(collegeCalls).toBe(2)
+    expect(screen.getByText('Ananya Reddy')).toBeInTheDocument()
+
+    // Open Add Student modal and confirm retried college options populated the dropdown
+    fireEvent.click(screen.getByRole('button', { name: /add student/i }))
+    const collegeSelect = await screen.findByLabelText(/preferred college/i)
+    expect(collegeSelect).toHaveTextContent('NIT Warangal')
+    expect(collegeSelect).toHaveTextContent('IIT Hyderabad')
   })
 })
 
@@ -268,8 +340,145 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('tab', { name: /^notes$/i }))
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^notes(\s*\(\d+\))?$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save note/i }))
     expect(screen.getByRole('alert')).toHaveTextContent(/enter a note before saving/i)
+  })
+
+  it('Demo Mode regression: searches by student name & phone, opens drawer tabs (Follow-ups/Preferences/Notes/Messages/WhatsApp), and exports CSV', async () => {
+    localResetStudents()
+    const createObjectURLSpy = vi.fn(() => 'blob:mock-students-csv')
+    const revokeObjectURLSpy = vi.fn()
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURLSpy })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: revokeObjectURLSpy })
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    render(<StudentsPage apiMode={false} canManage={true} />)
+
+    const seededList = localListStudents({ q: '', status: 'all', limit: 20, offset: 0 })
+    const sample = seededList.students[0]
+    expect(await screen.findByText(sample.fullName)).toBeInTheDocument()
+
+    // Search by phone
+    const searchInput = screen.getByLabelText(/search students by name, phone, email, or counsellor/i)
+    fireEvent.change(searchInput, { target: { value: sample.phone.slice(-6) } })
+    expect(await screen.findByText(sample.fullName)).toBeInTheDocument()
+
+    // Open drawer for sample student and test tabs
+    fireEvent.click(screen.getByRole('row', { name: new RegExp(`open details for ${sample.fullName}`, 'i') }))
+    const drawer = await screen.findByRole('complementary')
+    expect(within(drawer).getByText(sample.fullName, { selector: 'h3' })).toBeInTheDocument()
+
+    fireEvent.click(within(drawer).getByRole('tab', { name: /follow-ups/i }))
+    fireEvent.click(within(drawer).getByRole('tab', { name: /preferences/i }))
+    fireEvent.click(within(drawer).getByRole('tab', { name: /messages/i }))
+    fireEvent.change(within(drawer).getByPlaceholderText(/message/i), { target: { value: 'Regression SMS test' } })
+    fireEvent.click(within(drawer).getByRole('button', { name: /^send$/i }))
+    expect(await within(drawer).findByText('Regression SMS test')).toBeInTheDocument()
+
+    fireEvent.click(within(drawer).getByRole('tab', { name: /whatsapp/i }))
+    expect(within(drawer).getAllByText(/demo mode/i).length).toBeGreaterThan(0)
+
+    // Export CSV
+    fireEvent.click(screen.getByRole('button', { name: /export csv/i }))
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1)
+    expect(anchorClickSpy).toHaveBeenCalled()
+  })
+
+  it('validates and saves full StudentProfileView edits and handles Assign Counsellor and Reject Student modals with failure protection', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+
+    // Part 1: Demo Mode StudentProfileView Edit / Validation / Save
+    localResetStudents()
+    const seededList = localListStudents({ q: '', status: 'all', limit: 20, offset: 0 })
+    const sample = seededList.students[0]
+    const { unmount } = render(<StudentsPage apiMode={false} canManage={true} />)
+    await screen.findByText(sample.fullName)
+
+    fireEvent.click(screen.getByLabelText(new RegExp(`actions for ${sample.fullName}`, 'i')))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /full profile/i }))
+
+    const profileView = await screen.findByTestId('student-profile-view')
+    fireEvent.click(within(profileView).getAllByRole('button', { name: /edit profile/i })[0])
+
+    const nameInput = await screen.findByLabelText(/full name \*/i)
+    const phoneInput = screen.getByLabelText(/phone number \*/i)
+    const emailInput = screen.getByLabelText(/^email$/i)
+
+    fireEvent.change(nameInput, { target: { value: '' } })
+    fireEvent.change(phoneInput, { target: { value: '123' } })
+    fireEvent.change(emailInput, { target: { value: 'not-an-email' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText(/please fix the highlighted validation errors before saving/i)).toBeInTheDocument()
+
+    // Fix fields and save successfully
+    fireEvent.change(nameInput, { target: { value: 'Student Profile Updated' } })
+    fireEvent.change(phoneInput, { target: { value: '+91 9876543210' } })
+    fireEvent.change(emailInput, { target: { value: 'student.updated@example.com' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText(/student profile changes saved successfully/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /back to students list/i }))
+    expect(await screen.findByText('Student Profile Updated')).toBeInTheDocument()
+
+    // Part 2: Reject Student modal in Demo Mode
+    fireEvent.click(screen.getByLabelText(/actions for student profile updated/i))
+    const rejectMenuItem = screen.queryByRole('menuitem', { name: /reject/i })
+    if (rejectMenuItem) {
+      fireEvent.click(rejectMenuItem)
+      const rejectDialog = await screen.findByRole('dialog')
+      const reasonSelect = rejectDialog.querySelector('#reject-reason-select') as HTMLSelectElement
+      expect(reasonSelect).toBeTruthy()
+      const nonEmptyOpt = Array.from(reasonSelect.options).find((o) => o.value)
+      if (nonEmptyOpt) {
+        fireEvent.change(reasonSelect, { target: { value: nonEmptyOpt.value } })
+      }
+      fireEvent.click(within(rejectDialog).getByRole('button', { name: /confirm reject student/i }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+    }
+
+    unmount()
+
+    // Part 3: Mocked API Mode Assign Counsellor failure does not show false success toast
+    fetchSpy.mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/v1/students?') || url.endsWith('/v1/students')) {
+        return jsonResponse({
+          students: [sampleStudentPayload],
+          total: 1,
+          summary: { total: 1, interested: 1, followUp: 0, notAnswered: 0 },
+        })
+      }
+      if (url.includes('/v1/colleges')) return jsonResponse({ colleges: [] })
+      if (url.includes('/v1/assignable-counsellors')) {
+        return jsonResponse({
+          counsellors: [
+            { id: 'c1', fullName: 'Kiran Rao', role: 'counsellor', active: true },
+            { id: 'c2', fullName: 'Priya Nair', role: 'counsellor', active: true },
+          ],
+        })
+      }
+      if (url.includes('/v1/integrations/status')) return jsonResponse({ adapters: {} })
+      if (url.includes('/assign') && init?.method === 'POST') {
+        return jsonResponse({ error: 'Counsellor assignment service failed' }, 500)
+      }
+      return jsonResponse({})
+    })
+
+    render(<StudentsPage apiMode={true} canManage={true} />)
+    await screen.findByText('Ananya Reddy')
+    fireEvent.click(screen.getByLabelText(/actions for ananya reddy/i))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /assign counsellor/i }))
+
+    const assignDialog = await screen.findByRole('dialog')
+    const assignSelect = assignDialog.querySelector('#modal-assign-counsellor') as HTMLSelectElement
+    fireEvent.change(assignSelect, { target: { value: 'c2' } })
+    fireEvent.click(within(assignDialog).getByRole('button', { name: /assign counsellor/i }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/counsellor assignment service failed/i)
+    expect(screen.queryByText(/counsellor assigned successfully/i)).not.toBeInTheDocument()
   })
 })

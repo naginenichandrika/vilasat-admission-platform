@@ -222,6 +222,15 @@ export function localSaveTeamSchedule(
   localStorage.setItem(`${TEAM_SCHEDULES_KEY_PREFIX}${organizationId}`, JSON.stringify(overrides))
 }
 
+export function localDeleteTeamSchedule(userId: string): void {
+  const organizationId = currentOrgId()
+  const overrides = readScheduleOverrides(organizationId)
+  if (Object.prototype.hasOwnProperty.call(overrides, userId)) {
+    delete overrides[userId]
+    localStorage.setItem(`${TEAM_SCHEDULES_KEY_PREFIX}${organizationId}`, JSON.stringify(overrides))
+  }
+}
+
 function readAllExceptions(organizationId: string): Record<string, LocalScheduleException[]> {
   try {
     const raw = localStorage.getItem(`${EXCEPTIONS_KEY_PREFIX}${organizationId}`)

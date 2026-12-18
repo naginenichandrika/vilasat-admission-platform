@@ -8,15 +8,21 @@ import {
 import {
   localCheckIntegrationHealth,
   localCreateIntegration,
+  localEvaluateWorkingHoursAssignment,
   localGetAdapterStatus,
   localListIntegrationActivities,
   localListIntegrations,
+  localListPendingAssignments,
   localListWebhookEvents,
+  localRetryAllPendingAssignments,
+  localRetryPendingAssignment,
   localRetryWebhookEvent,
   localSimulateMetaLead,
   localUpdateIntegrationStatus,
+  type CounsellorAvailabilityEvaluation,
   type LocalIntegrationActivity,
   type LocalWebhookEvent,
+  type PendingAssignmentRecord,
 } from './integrationsLocalStore'
 
 interface AdapterStatus {
@@ -66,12 +72,25 @@ function activityTone(type: LocalIntegrationActivity['type']): string {
   return 'sm-pill-amber'
 }
 
+function availabilityTone(reasonCode: CounsellorAvailabilityEvaluation['reasonCode']): string {
+  if (reasonCode === 'available') return 'sm-pill-green'
+  if (reasonCode === 'on_break' || reasonCode === 'outside_working_hours' || reasonCode === 'non_working_day') return 'sm-pill-amber'
+  return 'sm-pill-red'
+}
+
 export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; canManage: boolean }) {
   const [adapters, setAdapters] = useState<Record<string, AdapterStatus>>({})
   const [providerErrors, setProviderErrors] = useState<Record<string, string | null>>({})
   const [integrations, setIntegrations] = useState<Integration[]>([])
   const [webhookEvents, setWebhookEvents] = useState<LocalWebhookEvent[]>([])
   const [activities, setActivities] = useState<LocalIntegrationActivity[]>([])
+  const [pendingQueue, setPendingQueue] = useState<PendingAssignmentRecord[]>([])
+  const [availabilityInfo, setAvailabilityInfo] = useState<{
+    autoAssignmentEnabled: boolean
+    summaryReason: string
+    evaluations: CounsellorAvailabilityEvaluation[]
+  } | null>(null)
+  const [queueNotice, setQueueNotice] = useState<{ kind: 'success' | 'warning'; text: string } | null>(null)
   const [eventQuery, setEventQuery] = useState('')
   const [eventStatusFilter, setEventStatusFilter] = useState<'All' | LocalWebhookEvent['status']>('All')
   const [loading, setLoading] = useState(false)
@@ -79,18 +98,25 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
   const [message, setMessage] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     setLoading(true)
     setError(null)
     try {
       if (!apiMode) {
         const statusResult = localGetAdapterStatus()
+        const evalResult = localEvaluateWorkingHoursAssignment()
         setAdapters(statusResult.adapters)
         setProviderErrors(statusResult.providers)
         setIntegrations(canManage ? localListIntegrations() : [])
         setWebhookEvents(localListWebhookEvents())
         setActivities(localListIntegrationActivities())
-        return
+        setPendingQueue(localListPendingAssignments())
+        setAvailabilityInfo({
+          autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+          summaryReason: evalResult.summaryReason,
+          evaluations: evalResult.evaluations,
+        })
+        return true
       }
       const [statusResult, integrationResult] = await Promise.all([
         apiRequest<{ adapters: Record<string, AdapterStatus>; providers: Record<string, string | null> }>('/v1/integrations/status'),
@@ -99,8 +125,11 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       setAdapters(statusResult.adapters)
       setProviderErrors(statusResult.providers)
       setIntegrations(integrationResult.integrations)
+      return true
     } catch (loadError) {
+      setMessage(null)
       setError(errorMessage(loadError))
+      return false
     } finally {
       setLoading(false)
     }
@@ -117,17 +146,18 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
     try {
       if (!apiMode) {
         localUpdateIntegrationStatus(integration.id, status)
-        await load()
-        toast(`${integration.name} marked ${status} in local demo storage (no external provider connected).`)
+        const ok = await load()
+        if (ok) toast(`${integration.name} marked ${status} in local demo storage (no external provider connected).`)
         return
       }
       await apiRequest(`/v1/integrations/${integration.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       })
-      await load()
-      toast(`${integration.name} marked ${status}. Credential checks still run server-side before any live traffic.`)
+      const ok = await load()
+      if (ok) toast(`${integration.name} marked ${status}. Credential checks still run server-side before any live traffic.`)
     } catch (saveError) {
+      setMessage(null)
       setError(errorMessage(saveError))
     }
   }
@@ -159,6 +189,62 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       setError(errorMessage(retryError))
     }
   }
+
+  function retryPendingLead(queueId: string) {
+    if (apiMode) return
+    setError(null)
+    try {
+      const result = localRetryPendingAssignment(queueId)
+      const evalResult = localEvaluateWorkingHoursAssignment()
+      setPendingQueue(localListPendingAssignments())
+      setWebhookEvents(localListWebhookEvents())
+      setActivities(localListIntegrationActivities())
+      setAvailabilityInfo({
+        autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+        summaryReason: evalResult.summaryReason,
+        evaluations: evalResult.evaluations,
+      })
+      if (result.assigned) {
+        setQueueNotice({ kind: 'success', text: result.message })
+        toast(result.message)
+      } else {
+        setQueueNotice({ kind: 'warning', text: result.message })
+      }
+    } catch (retryError) {
+      setError(errorMessage(retryError))
+    }
+  }
+
+  function retryAllPending() {
+    if (apiMode) return
+    setError(null)
+    try {
+      const result = localRetryAllPendingAssignments()
+      const evalResult = localEvaluateWorkingHoursAssignment()
+      setPendingQueue(result.queue)
+      setWebhookEvents(localListWebhookEvents())
+      setActivities(localListIntegrationActivities())
+      setAvailabilityInfo({
+        autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+        summaryReason: evalResult.summaryReason,
+        evaluations: evalResult.evaluations,
+      })
+      const msg = result.assignedCount > 0
+        ? `Assigned ${result.assignedCount} pending lead(s) after Working Hours recheck${result.deferredCount > 0 ? ` (${result.deferredCount} still queued)` : ''}.`
+        : result.skippedCount > 0
+          ? `Prevented duplicate assignment on ${result.skippedCount} already-assigned lead(s).`
+          : `No eligible counsellor currently available (${result.deferredCount} lead(s) remain queued).`
+      setQueueNotice({ kind: result.assignedCount > 0 ? 'success' : 'warning', text: msg })
+      if (result.assignedCount > 0) toast(msg)
+    } catch (retryError) {
+      setError(errorMessage(retryError))
+    }
+  }
+
+  const pendingLeadCount = useMemo(
+    () => pendingQueue.filter((item) => item.status === 'Pending').length,
+    [pendingQueue],
+  )
 
   const filteredEvents = useMemo(() => {
     const needle = eventQuery.trim().toLowerCase()
@@ -394,6 +480,97 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
         </div>
       )}
 
+      {!apiMode && (
+        <section className="panel" style={{ marginTop: 16 }} data-testid="pending-assignment-queue">
+          <div className="section-head">
+            <h2><Plug size={18} /> Pending / Unassigned Lead Queue &amp; Working Hours</h2>
+            <div className="in-head-actions">
+              <span className="muted">
+                {pendingLeadCount} pending · {availabilityInfo?.autoAssignmentEnabled ? 'Auto-assignment ON' : 'Manual mode'}
+              </span>
+              {pendingLeadCount > 0 && (
+                <button
+                  type="button"
+                  className="button button-secondary button-small"
+                  onClick={() => retryAllPending()}
+                >
+                  <RotateCcw size={13} /> Retry All Pending
+                </button>
+              )}
+            </div>
+          </div>
+
+          {availabilityInfo && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              {availabilityInfo.evaluations.map((ev) => (
+                <span key={ev.counsellorId} className={`sm-pill ${availabilityTone(ev.reasonCode)}`} title={ev.reason}>
+                  {ev.counsellorName}: {ev.eligible ? `Eligible (${ev.activeLeads} leads)` : ev.reason}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {queueNotice && <Notice kind={queueNotice.kind}>{queueNotice.text}</Notice>}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lead</th>
+                  <th>Phone</th>
+                  <th>Status</th>
+                  <th>Availability Outcome / Reason</th>
+                  <th>Last Checked</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingQueue.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.studentName}</strong>
+                      <span className="lead-phone">{item.studentCode} · {item.source}</span>
+                    </td>
+                    <td>{item.phone}</td>
+                    <td>
+                      <span className={`sm-pill ${item.status === 'Assigned' ? 'sm-pill-green' : 'sm-pill-amber'}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                    <td>
+                      <span>{item.reason}</span>
+                      <span className="lead-phone">
+                        Attempts: {item.attempts}
+                        {item.assignedCounsellorName ? ` · Assigned to ${item.assignedCounsellorName}` : ''}
+                      </span>
+                    </td>
+                    <td>{formatDateTime(item.lastCheckedAt)}</td>
+                    <td>
+                      {item.status === 'Pending' ? (
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => retryPendingLead(item.id)}
+                        >
+                          <RotateCcw size={13} /> Retry Assignment
+                        </button>
+                      ) : (
+                        <span className="muted">{item.assignedCounsellorName ?? 'Assigned'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pendingQueue.length === 0 && (
+              <p className="muted" style={{ padding: 16 }}>
+                No pending or unassigned Meta leads in queue. Leads simulated when all counsellors are offline, on leave, on break, or in manual mode appear here.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="panel" style={{ marginTop: 16 }}>
         <div className="section-head"><h2>Webhook endpoints</h2></div>
         {WEBHOOKS.map((webhook) => (
@@ -409,9 +586,9 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
         </p>
       </section>
 
-      {canManage && <SimulatorPanel apiMode={apiMode} onSuccess={(text) => { toast(text); void load() }} onError={setError} />}
+      {canManage && <SimulatorPanel apiMode={apiMode} onSuccess={(text) => { void (async () => { const ok = await load(); if (ok) toast(text) })() }} onError={setError} />}
 
-      {showCreate && <IntegrationForm apiMode={apiMode} onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); void load(); toast(apiMode ? 'Integration saved. Connect it after supplying credentials.' : 'Integration saved in local demo storage.') }} onError={setError} />}
+      {showCreate && <IntegrationForm apiMode={apiMode} onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); void (async () => { const ok = await load(); if (ok) toast(apiMode ? 'Integration saved. Connect it after supplying credentials.' : 'Integration saved in local demo storage.') })() }} onError={setError} />}
     </>
   )
 }
@@ -509,15 +686,17 @@ function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onS
         if (result.duplicate) {
           const msg = result.assignedCounsellorName
             ? `Simulated Meta lead matched an existing student (deduplicated). Assigned counsellor: ${result.assignedCounsellorName}.`
-            : 'Simulated Meta lead matched an existing student (deduplicated).'
+            : result.queuedPending
+              ? 'Simulated Meta lead matched an existing student already queued in Pending Assignment Queue (deduplicated).'
+              : 'Simulated Meta lead matched an existing student (deduplicated).'
           setLocalResult({ kind: 'success', text: msg })
           onSuccess(msg)
         } else if (result.noCounsellorAvailable || !result.assignedCounsellorName) {
-          const msg = 'Lead created in local demo Students list, but no active counsellor is available for automatic assignment.'
+          const msg = `Lead created and saved to Pending Assignment Queue: ${result.assignmentReason}`
           setLocalResult({ kind: 'warning', text: msg })
           onSuccess(msg)
         } else {
-          const msg = `Simulated Meta lead imported and auto-assigned to ${result.assignedCounsellorName} (workload-based assignment).`
+          const msg = `Simulated Meta lead imported and auto-assigned to ${result.assignedCounsellorName} (Working Hours verified + workload-based assignment).`
           setLocalResult({ kind: 'success', text: msg })
           onSuccess(msg)
         }

@@ -1,3 +1,4 @@
+﻿import type { PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -176,22 +177,24 @@ async function addCollegePreference(input: {
   interestLevel?: 'low' | 'medium' | 'high'
   notes?: string
   actorId: string
+  db?: PoolClient
 }): Promise<{ preferenceId: string | null; campaignIds: string[] }> {
-  const college = await pool.query('SELECT 1 FROM colleges WHERE id = $1 AND organization_id = $2', [input.collegeId, input.organizationId])
+  const query = input.db ? input.db.query.bind(input.db) : pool.query.bind(pool)
+  const college = await query('SELECT 1 FROM colleges WHERE id = $1 AND organization_id = $2', [input.collegeId, input.organizationId])
   if (!college.rowCount) return { preferenceId: null, campaignIds: [] }
   if (input.courseId) {
-    const course = await pool.query(
+    const course = await query(
       'SELECT 1 FROM college_courses WHERE id = $1 AND college_id = $2 AND organization_id = $3',
       [input.courseId, input.collegeId, input.organizationId],
     )
     if (!course.rowCount) return { preferenceId: null, campaignIds: [] }
   }
-  const existing = await pool.query<{ id: string }>(
+  const existing = await query<{ id: string }>(
     `SELECT id FROM student_college_preferences
       WHERE student_id = $1 AND college_id = $2 AND course_id IS NOT DISTINCT FROM $3`,
     [input.studentId, input.collegeId, input.courseId ?? null],
   )
-  const preferenceId = existing.rows[0]?.id ?? (await pool.query<{ id: string }>(
+  const preferenceId = existing.rows[0]?.id ?? (await query<{ id: string }>(
     `INSERT INTO student_college_preferences (organization_id, student_id, college_id, course_id, priority,
        interest_level, notes, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -201,18 +204,18 @@ async function addCollegePreference(input: {
     ],
   )).rows[0].id
   if (existing.rows[0]) {
-    await pool.query(
+    await query(
       `UPDATE student_college_preferences SET priority = $2, interest_level = $3,
          notes = COALESCE($4, notes), status = 'active', updated_at = now() WHERE id = $1`,
       [preferenceId, input.priority ?? 1, input.interestLevel ?? 'medium', input.notes ?? null],
     )
   }
-  const campaigns = await pool.query<{ id: string }>(
+  const campaigns = await query<{ id: string }>(
     `SELECT id FROM campaigns WHERE organization_id = $1 AND college_id = $2 AND status = 'active'`,
     [input.organizationId, input.collegeId],
   )
   for (const campaign of campaigns.rows) {
-    await pool.query(
+    await query(
       `INSERT INTO campaign_students (organization_id, campaign_id, student_id, added_by)
        VALUES ($1,$2,$3,$4) ON CONFLICT (campaign_id, student_id) DO NOTHING`,
       [input.organizationId, campaign.id, input.studentId, input.actorId],
@@ -909,6 +912,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
           interestLevel: preference.interestLevel ?? (nextStatus === 'Interested' ? 'high' : 'medium'),
           notes: preference.notes,
           actorId: access.session.userId,
+          db: client,
         })
       }
 

@@ -60,7 +60,8 @@ app.decorateRequest('rawBody', null)
 app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (request, body, done) => {
   request.rawBody = Buffer.from(body)
   try {
-    done(null, JSON.parse(body.toString('utf8')))
+    const raw = body.toString('utf8').trim()
+    done(null, raw ? JSON.parse(raw) : {})
   } catch (error) {
     done(error as Error, undefined)
   }

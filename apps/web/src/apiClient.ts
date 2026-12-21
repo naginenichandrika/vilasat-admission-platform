@@ -2,8 +2,13 @@
 // private copy of this helper; new modules import this single source so the
 // timeout, credential, and error behaviour stay consistent.
 
+export const IS_MOCK_QUERY = typeof window !== 'undefined' && (
+  new URLSearchParams(window.location.search).get('mock') === '1'
+  || new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('mock') === '1'
+)
+
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
-export const API_MODE = API_BASE_URL.length > 0
+export const API_MODE = !IS_MOCK_QUERY && API_BASE_URL.length > 0
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response

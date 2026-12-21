@@ -1,18 +1,92 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { MessageSquareText, PhoneCall, Plus, RefreshCw, Search, UserRoundPlus } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  CalendarClock,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  History,
+  MessageCircle,
+  MoreHorizontal,
+  PhoneCall,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  Star,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react'
 import { apiRequest } from '../apiClient'
 import {
-  ApiRequired, Badge, Dialog, EmptyPanel, ErrorNotice, Loading, Notice, PageHeader,
-  errorMessage, formatDate, formatDateTime,
+  Dialog,
+  EmptyPanel,
+  ErrorNotice,
+  Loading,
+  Notice,
+  errorMessage,
 } from './common'
+import {
+  StudentProfileView,
+  type ProfileTabKey,
+  type StudentDetailModel,
+} from './StudentProfileView'
+import {
+  StudentDetailsDrawer,
+  type DrawerDetailModel,
+  type DrawerTabKey,
+} from './StudentDetailsDrawer'
+import { resolveStudentName } from './studentProfileHelpers'
+import {
+  localArchiveStudent,
+  localAssignCounsellor,
+  localBulkStudentAction,
+  localCompleteFollowUp,
+  localCreateStudent,
+  localGetStudentDetail,
+  localListColleges,
+  localListCounsellors,
+  localListStudents,
+  localRecordCallOutcome,
+  localRecordConsent,
+  localRejectStudent,
+  localReactivateStudent,
+  localResetStudents,
+  localSavePreferences,
+  localSendWhatsAppMock,
+  type LocalCollege,
+  type LocalCoursePreferences,
+  type LocalEducationDetails,
+} from './studentsLocalStore'
 
 interface ApiStudent {
   id: string
+  studentCode?: string | null
+  student_code?: string | null
   full_name?: string
   fullName?: string
+  firstName?: string | null
+  first_name?: string | null
+  lastName?: string | null
+  last_name?: string | null
   phone: string
   email?: string | null
+  parent_name?: string | null
+  parentName?: string | null
+  website?: string | null
   city?: string | null
+  qualification?: string | null
+  intermediate_group?: string | null
+  intermediateGroup?: string | null
+  educationDetails?: LocalEducationDetails
+  coursePreferences?: LocalCoursePreferences
+  interests?: string | null
   status: string
   follow_up_status?: string
   followUpStatus?: string
@@ -23,6 +97,10 @@ interface ApiStudent {
   priority?: number
   preferred_course?: string | null
   preferredCourse?: string | null
+  preferred_country?: string | null
+  preferredCountry?: string | null
+  preferred_college?: string | null
+  preferredCollege?: string | null
   preferred_language?: string | null
   preferredLanguage?: string | null
   created_at?: string
@@ -33,65 +111,37 @@ interface ApiStudent {
   assignedCounselorId?: string | null
   counsellorName?: string | null
   collegeCount?: number
+  primaryCollegeName?: string | null
   call_attempt_count?: number
   callAttemptCount?: number
   rejection_reason?: string | null
+  rejectionReason?: string | null
+  rejection_notes?: string | null
+  rejectionNotes?: string | null
   next_retry_at?: string | null
+  nextFollowUpAt?: string | null
+  whatsappConsent?: string | null
   [key: string]: unknown
 }
 
-interface Preference {
-  id: string
-  collegeId: string
-  collegeName: string
-  courseId: string | null
-  courseName: string | null
-  priority: number
-  interestLevel: string
-  status: string
-  notes: string | null
+interface SummaryCounts {
+  total: number
+  interested: number
+  followUp: number
+  notAnswered: number
+  newCount?: number
+  notInterested?: number
 }
 
-interface FollowUp {
-  id: string
-  kind: string
-  sequence: number
-  dueAt: string
-  status: string
-  notes: string | null
-  completedAt: string | null
+interface ConsentRow {
+  channel: string
+  status: 'opted_in' | 'opted_out'
+  source: string | null
+  recordedAt: string
 }
 
-interface Interaction {
-  id: string
-  kind: string
-  direction: string | null
-  outcome: string | null
-  notes: string | null
-  durationSeconds: number | null
-  occurredAt: string
-  counsellorName: string | null
-}
-
-interface Message {
-  id: string
-  status: string
-  provider: string
-  toPhone: string
-  error: string | null
-  sentAt: string | null
-  createdAt: string
-}
-
-interface Detail {
+type Detail = StudentDetailModel & {
   student: ApiStudent
-  preferences: Preference[]
-  assignment: { counsellorId: string; counsellorName: string; assignmentType: string } | null
-  interactions: Interaction[]
-  followUps: FollowUp[]
-  summaries: Array<{ id: string; summary: string; interestLevel: string | null; rejectionReason: string | null; source: string; createdAt: string }>
-  messages: Message[]
-  campaigns: Array<{ id: string; name: string; status: string }>
 }
 
 interface Counsellor {
@@ -102,26 +152,115 @@ interface Counsellor {
   activeLeads: number
 }
 
-interface College {
-  id: string
-  name: string
-  city: string | null
+type College = LocalCollege
+
+interface WhatsAppStatus {
+  provider: string
+  configured: boolean
+  live: boolean
+  detail: string
 }
 
-const STATUS_OPTIONS = ['New', 'Eligible', 'Contacted', 'Interested', 'Callback requested', 'Not interested', 'Opted out', 'Unresolved', 'Admitted']
-const OUTCOMES = ['Interested', 'Callback requested', 'Contacted', 'Not interested', 'No answer', 'Busy']
-const REJECTION_REASONS = [
-  'High fees', 'Different college preference', 'Different course preference', 'Already admitted elsewhere',
-  'Parent disagreement', 'Location concerns', 'Not eligible', 'Admission timing', 'No longer interested', 'Other',
+type StatusFilter = 'all' | 'New' | 'Interested' | 'Follow-up' | 'Not Interested' | 'Not Answered'
+type ProfileTab = ProfileTabKey
+
+const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'New', label: 'New' },
+  { value: 'Interested', label: 'Interested' },
+  { value: 'Follow-up', label: 'Follow-up' },
+  { value: 'Not Interested', label: 'Not Interested' },
+  { value: 'Not Answered', label: 'Not Answered' },
 ]
-const CHANNELS = ['call', 'whatsapp', 'email', 'sms'] as const
+
+const CALL_OUTCOMES = [
+  { value: 'Interested', label: 'Interested', dot: '#16a34a' },
+  { value: 'Not Interested', label: 'Not Interested', dot: '#ea580c' },
+  { value: 'Follow-up Required', label: 'Follow-up Required', dot: '#2563eb' },
+  { value: 'Not Answered', label: 'Not Answered', dot: '#7c3aed' },
+] as const
+
+const REJECTION_REASONS = [
+  'High fees',
+  'Different college preference',
+  'Different course preference',
+  'Already admitted elsewhere',
+  'Parent disagreement',
+  'Location concerns',
+  'Not eligible',
+  'Admission timing',
+  'No longer interested',
+  'Other',
+] as const
+
+const COURSE_OPTIONS = [
+  'B.Tech',
+  'B.Tech Computer Science',
+  'B.Tech ECE',
+  'B.Tech Mechanical',
+  'MBA',
+  'MBBS',
+  'BBA',
+  'BCA',
+  'MCA',
+  'M.Tech',
+  'MS',
+  'B.Sc Nursing',
+  'B.Com',
+  'Other',
+]
+
+const COUNTRY_OPTIONS = [
+  'India',
+  'USA',
+  'UK',
+  'Canada',
+  'Australia',
+  'Germany',
+  'Ireland',
+  'Singapore',
+  'New Zealand',
+  'Other',
+]
+
+const GENERAL_COLLEGE_TIERS = [
+  'Top Universities',
+  'Tier-1 Engineering Colleges',
+  'Deemed Universities',
+  'State Universities',
+  'Private Universities',
+]
+
+const LANGUAGE_OPTIONS = ['English', 'Telugu', 'Hindi', 'Kannada', 'Tamil', 'Malayalam', 'Marathi']
+const EDUCATION_OPTIONS = ['10th Grade', '12th Grade', 'Intermediate (MPC)', 'Intermediate (BiPC)', 'Diploma', 'Degree', 'B.Tech / B.E.', 'Graduate', 'Postgraduate']
+const PAGE_SIZE = 20
 
 function studentName(student: ApiStudent): string {
-  return student.full_name ?? student.fullName ?? 'Unnamed student'
+  return resolveStudentName(student)
 }
 
-function followUpStatus(student: ApiStudent): string {
-  return student.follow_up_status ?? student.followUpStatus ?? 'none'
+function studentCode(student: ApiStudent): string {
+  return student.studentCode ?? student.student_code ?? `STU-${student.id.slice(0, 6).toUpperCase()}`
+}
+
+function studentEducation(student: ApiStudent): string {
+  return student.qualification ?? student.intermediateGroup ?? student.intermediate_group ?? '—'
+}
+
+function preferredCourse(student: ApiStudent): string {
+  return student.preferredCourse ?? student.preferred_course ?? ''
+}
+
+function preferredCountry(student: ApiStudent): string {
+  return student.preferredCountry ?? student.preferred_country ?? ''
+}
+
+function preferredCollege(student: ApiStudent): string {
+  return student.preferredCollege ?? student.preferred_college ?? student.primaryCollegeName ?? ''
+}
+
+function preferredLanguage(student: ApiStudent): string {
+  return student.preferredLanguage ?? student.preferred_language ?? ''
 }
 
 function callStatus(student: ApiStudent): string {
@@ -132,358 +271,1354 @@ function assignedId(student: ApiStudent): string | null {
   return student.assigned_counselor_id ?? student.assignedCounselorId ?? null
 }
 
-function updatedAt(student: ApiStudent): string | undefined {
-  return student.updated_at ?? student.updatedAt
+function displayStatusLabel(student: ApiStudent): string {
+  if (student.status === 'Callback requested' || student.status === 'Follow-up') return 'Follow-up'
+  if (student.status === 'Not interested') return 'Not Interested'
+  if (student.status === 'Not Answered' || (callStatus(student) === 'no_answer' && student.status === 'New')) {
+    return 'Not Answered'
+  }
+  return student.status
+}
+
+function statusPillClass(label: string): string {
+  const lower = label.toLowerCase()
+  if (lower === 'interested' || lower === 'admitted' || lower === 'eligible') return 'sm-pill-green'
+  if (lower === 'follow-up' || lower === 'callback requested') return 'sm-pill-amber'
+  if (lower === 'not answered' || lower === 'unresolved') return 'sm-pill-purple'
+  if (lower === 'not interested' || lower === 'opted out') return 'sm-pill-red'
+  if (lower === 'new' || lower === 'contacted') return 'sm-pill-blue'
+  return 'sm-pill-gray'
+}
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0] ?? '')
+    .join('')
+    .toUpperCase() || 'ST'
+}
+
+function avatarTone(name: string): string {
+  const tones = ['sm-avatar-indigo', 'sm-avatar-amber', 'sm-avatar-teal', 'sm-avatar-blue', 'sm-avatar-rose']
+  let hash = 0
+  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) | 0
+  return tones[Math.abs(hash) % tones.length]
+}
+
+function hasWhatsAppConsent(student: ApiStudent, consents?: ConsentRow[]): boolean {
+  const row = consents?.find((item) => item.channel === 'whatsapp')
+  if (row) return row.status === 'opted_in'
+  if (student.whatsappConsent === 'opted_in') return true
+  if (student.whatsappConsent === 'opted_out') return false
+  return Boolean(student.consent)
 }
 
 export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canManage: boolean }) {
   const [students, setStudents] = useState<ApiStudent[]>([])
   const [total, setTotal] = useState(0)
+  const [serverPageCount, setServerPageCount] = useState(0)
+  const [summary, setSummary] = useState<SummaryCounts>({ total: 0, interested: 0, followUp: 0, notAnswered: 0 })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [metadataError, setMetadataError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [status, setStatus] = useState('all')
+  const [debouncedQuery, setDebouncedQuery] = useState('')
+  const [status, setStatus] = useState<StatusFilter>('all')
+  const [courseFilter, setCourseFilter] = useState('all')
+  const [cityFilter, setCityFilter] = useState('all')
+  const [counsellorFilter, setCounsellorFilter] = useState('all')
+  const [availableCourses, setAvailableCourses] = useState<string[]>([])
+  const [availableCities, setAvailableCities] = useState<string[]>([])
+  const [pageIndex, setPageIndex] = useState(0)
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bulkCounsellorId, setBulkCounsellorId] = useState('')
+  const [bulkStatus, setBulkStatus] = useState('Interested')
+  const [bulkBusy, setBulkBusy] = useState(false)
+
   const [colleges, setColleges] = useState<College[]>([])
   const [counsellors, setCounsellors] = useState<Counsellor[]>([])
+  const [whatsappStatus, setWhatsappStatus] = useState<WhatsAppStatus>({
+    provider: 'mock',
+    configured: true,
+    live: false,
+    detail: 'Checking WhatsApp integration status…',
+  })
+
   const [detail, setDetail] = useState<Detail | null>(null)
+  const [detailTab, setDetailTab] = useState<ProfileTab>('overview')
   const [detailLoading, setDetailLoading] = useState(false)
-  const [modal, setModal] = useState<'create' | 'outcome' | 'reject' | 'preference' | null>(null)
+
+  const [drawerDetail, setDrawerDetail] = useState<DrawerDetailModel | null>(null)
+  const [drawerTab, setDrawerTab] = useState<DrawerTabKey>('overview')
+
+  const [activeStudent, setActiveStudent] = useState<ApiStudent | null>(null)
+  const [modal, setModal] = useState<
+    'create' | 'outcome' | 'reject' | 'preference' | 'whatsapp' | 'assign' | 'reset' | null
+  >(null)
+
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-
-  const load = useCallback(async () => {
-    if (!apiMode) return
-    setLoading(true)
-    setError(null)
-    try {
-      const params = new URLSearchParams({ q: query, status })
-      const result = await apiRequest<{ students: ApiStudent[]; total: number }>(`/v1/students?${params.toString()}`)
-      setStudents(result.students)
-      setTotal(result.total)
-    } catch (loadError) {
-      setError(errorMessage(loadError))
-    } finally {
-      setLoading(false)
-    }
-  }, [apiMode, query, status])
-
-  useEffect(() => { void load() }, [load])
+  const requestSeqRef = useRef(0)
+  const drawerTriggerRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
-    if (!apiMode) return
-    void apiRequest<{ colleges: College[] }>('/v1/colleges?status=active&limit=100')
-      .then((result) => setColleges(result.colleges))
-      .catch(() => setColleges([]))
-    void apiRequest<{ counsellors: Counsellor[] }>('/v1/assignable-counsellors')
-      .then((result) => setCounsellors(result.counsellors))
-      .catch(() => setCounsellors([]))
-  }, [apiMode])
-
-  const openDetail = useCallback(async (studentId: string) => {
-    setDetailLoading(true)
-    setError(null)
-    try {
-      const result = await apiRequest<Detail>(`/v1/students/${studentId}`)
-      setDetail(result)
-    } catch (loadError) {
-      setError(errorMessage(loadError))
-    } finally {
-      setDetailLoading(false)
-    }
-  }, [])
-
-  const refreshDetail = useCallback(async () => {
-    if (detail) await openDetail(detail.student.id)
-  }, [detail, openDetail])
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query)
+      setPageIndex(0)
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [query])
 
   const toast = useCallback((value: string) => {
     setMessage(value)
-    window.setTimeout(() => setMessage(null), 6000)
+    window.setTimeout(() => {
+      setMessage((current) => (current === value ? null : current))
+    }, 6000)
   }, [])
 
-  async function assignCounsellor(counsellorId: string) {
-    if (!detail) return
-    try {
-      await apiRequest(`/v1/students/${detail.student.id}/assignments`, {
-        method: 'POST',
-        body: JSON.stringify({ counsellorId, reason: 'Assigned from student profile' }),
+  const loadMetadata = useCallback(async (): Promise<boolean> => {
+    setMetadataError(null)
+    if (!apiMode) {
+      setColleges(localListColleges())
+      setCounsellors(localListCounsellors())
+      setWhatsappStatus({
+        provider: 'mock',
+        configured: true,
+        live: false,
+        detail: 'Frontend local demo mode: WhatsApp messages are recorded in browser storage and never delivered.',
       })
-      await Promise.all([refreshDetail(), load()])
-      toast('Counsellor assigned and recorded in the assignment history.')
+      return true
+    }
+
+    const [collegesRes, counsellorsRes] = await Promise.allSettled([
+      apiRequest<{ colleges: College[] }>('/v1/colleges?status=active&limit=100'),
+      apiRequest<{ counsellors: Counsellor[] }>('/v1/assignable-counsellors'),
+      apiRequest<{ adapters: Record<string, WhatsAppStatus> }>('/v1/integrations/status')
+        .then((result) => {
+          if (result.adapters?.whatsapp) setWhatsappStatus(result.adapters.whatsapp)
+        })
+        .catch(() => undefined),
+    ])
+
+    const issues: string[] = []
+    if (collegesRes.status === 'fulfilled') {
+      setColleges(collegesRes.value.colleges)
+    } else {
+      issues.push(`colleges (${errorMessage(collegesRes.reason)})`)
+    }
+
+    if (counsellorsRes.status === 'fulfilled') {
+      setCounsellors(counsellorsRes.value.counsellors)
+    } else {
+      issues.push(`counsellors (${errorMessage(counsellorsRes.reason)})`)
+    }
+
+    if (issues.length > 0) {
+      setMetadataError(`Could not load ${issues.join(' or ')}. Some dropdown filters may be incomplete.`)
+      return false
+    }
+    return true
+  }, [apiMode])
+
+  const load = useCallback(async (): Promise<boolean> => {
+    const seq = ++requestSeqRef.current
+    setLoading(true)
+    setError(null)
+    try {
+      if (!apiMode) {
+        const result = localListStudents({
+          q: debouncedQuery,
+          status,
+          course: courseFilter,
+          city: cityFilter,
+          counsellorId: counsellorFilter,
+          limit: PAGE_SIZE,
+          offset: pageIndex * PAGE_SIZE,
+        })
+        if (seq !== requestSeqRef.current) return true
+        setStudents(result.students as ApiStudent[])
+        setTotal(result.total)
+        setServerPageCount(result.students.length)
+        setSummary(result.summary)
+        setAvailableCourses(result.filterOptions.courses)
+        setAvailableCities(result.filterOptions.cities)
+        return true
+      }
+      const params = new URLSearchParams({
+        q: debouncedQuery,
+        status,
+        limit: String(PAGE_SIZE),
+        offset: String(pageIndex * PAGE_SIZE),
+      })
+      const result = await apiRequest<{
+        students: ApiStudent[]
+        total: number
+        summary?: SummaryCounts
+      }>(`/v1/students?${params.toString()}`)
+      if (seq !== requestSeqRef.current) return true
+      const filteredApi = result.students.filter((s) => {
+        const cMatch = courseFilter === 'all' || preferredCourse(s).toLowerCase() === courseFilter.toLowerCase()
+        const cityMatch = cityFilter === 'all' || (s.city ?? '').toLowerCase() === cityFilter.toLowerCase()
+        const crMatch = counsellorFilter === 'all' || assignedId(s) === counsellorFilter
+        return cMatch && cityMatch && crMatch
+      })
+      setStudents(filteredApi)
+      setTotal(result.total)
+      setServerPageCount(result.students.length)
+      setAvailableCourses(Array.from(new Set(result.students.map((s) => preferredCourse(s)).filter(Boolean))).sort())
+      setAvailableCities(Array.from(new Set(result.students.map((s) => (s.city ?? '').trim()).filter(Boolean))).sort())
+      if (result.summary) {
+        setSummary(result.summary)
+      }
+      return true
+    } catch (loadError) {
+      if (seq !== requestSeqRef.current) return false
+      setMessage(null)
+      setError(errorMessage(loadError))
+      return false
+    } finally {
+      if (seq === requestSeqRef.current) setLoading(false)
+    }
+  }, [apiMode, debouncedQuery, status, courseFilter, cityFilter, counsellorFilter, pageIndex])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  useEffect(() => {
+    void loadMetadata()
+  }, [loadMetadata])
+
+  useEffect(() => {
+    if (!openMenuId) return
+    const closeMenu = () => setOpenMenuId(null)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenMenuId(null)
+    }
+    window.addEventListener('click', closeMenu)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('click', closeMenu)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [openMenuId])
+
+  const openDetail = useCallback(async (studentId: string, initialTab: ProfileTab = 'overview'): Promise<boolean> => {
+    setDetailLoading(true)
+    setError(null)
+    setDetailTab(initialTab)
+    try {
+      if (!apiMode) {
+        setColleges(localListColleges())
+      }
+      const result = apiMode
+        ? await apiRequest<Detail>(`/v1/students/${studentId}`)
+        : (localGetStudentDetail(studentId) as unknown as Detail)
+      setDetail(result)
+      setDrawerDetail(null)
+      return true
+    } catch (loadError) {
+      setMessage(null)
+      setError(errorMessage(loadError))
+      return false
+    } finally {
+      setDetailLoading(false)
+    }
+  }, [apiMode])
+
+  const openDrawer = useCallback(async (
+    studentId: string,
+    initialTab: DrawerTabKey = 'overview',
+    triggerEl?: HTMLElement | null,
+  ): Promise<boolean> => {
+    if (triggerEl) {
+      drawerTriggerRef.current = triggerEl
+    } else if (!drawerDetail && typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      drawerTriggerRef.current = document.activeElement
+    }
+    setDetailLoading(true)
+    setError(null)
+    setDrawerTab(initialTab)
+    try {
+      if (!apiMode) {
+        setColleges(localListColleges())
+      }
+      const result = apiMode
+        ? await apiRequest<DrawerDetailModel>(`/v1/students/${studentId}`)
+        : (localGetStudentDetail(studentId) as unknown as DrawerDetailModel)
+      setDrawerDetail(result)
+      return true
+    } catch (loadError) {
+      setMessage(null)
+      setError(errorMessage(loadError))
+      return false
+    } finally {
+      setDetailLoading(false)
+    }
+  }, [apiMode, drawerDetail])
+
+  const closeDrawer = useCallback(() => {
+    setDrawerDetail(null)
+    const trigger = drawerTriggerRef.current
+    if (trigger && trigger.isConnected) {
+      window.requestAnimationFrame(() => {
+        if (trigger.isConnected) trigger.focus()
+      })
+    }
+  }, [])
+
+  const refreshAll = useCallback(async (): Promise<boolean> => {
+    setMessage(null)
+    const tasks: Array<Promise<boolean>> = [load(), loadMetadata()]
+    if (detail) tasks.push(openDetail(detail.student.id, detailTab))
+    if (drawerDetail) tasks.push(openDrawer(drawerDetail.student.id, drawerTab))
+    const results = await Promise.all(tasks)
+    if (results.every(Boolean)) {
+      toast('Student records and summary counts refreshed.')
+      return true
+    }
+    return false
+  }, [load, loadMetadata, detail, openDetail, detailTab, drawerDetail, openDrawer, drawerTab, toast])
+
+  const refreshDetailIfOpen = useCallback(async (studentId: string): Promise<boolean> => {
+    const tasks: Array<Promise<boolean>> = []
+    if (detail && detail.student.id === studentId) {
+      tasks.push(openDetail(studentId, detailTab))
+    }
+    if (drawerDetail && drawerDetail.student.id === studentId) {
+      tasks.push(openDrawer(studentId, drawerTab))
+    }
+    if (tasks.length === 0) return true
+    const results = await Promise.all(tasks)
+    return results.every(Boolean)
+  }, [detail, openDetail, detailTab, drawerDetail, openDrawer, drawerTab])
+
+  async function assignCounsellor(studentId: string, counsellorId: string, reason = 'Assigned from student management') {
+    try {
+      if (apiMode) {
+        await apiRequest(`/v1/students/${studentId}/assignments`, {
+          method: 'POST',
+          body: JSON.stringify({ counsellorId, reason }),
+        })
+      } else {
+        localAssignCounsellor(studentId, counsellorId)
+      }
+      const results = await Promise.all([load(), loadMetadata(), refreshDetailIfOpen(studentId)])
+      if (results.every(Boolean)) {
+        toast('Counsellor assigned and recorded in assignment history.')
+      }
     } catch (assignError) {
+      setMessage(null)
       setError(errorMessage(assignError))
     }
   }
 
-  async function reactivate() {
-    if (!detail) return
+  async function reactivateStudent(studentId: string) {
     try {
-      await apiRequest(`/v1/students/${detail.student.id}/reactivate`, { method: 'POST', body: JSON.stringify({}) })
-      await Promise.all([refreshDetail(), load()])
-      toast('Student reactivated. Retry scheduling is reset.')
+      if (apiMode) {
+        await apiRequest(`/v1/students/${studentId}/reactivate`, { method: 'POST', body: JSON.stringify({}) })
+      } else {
+        localReactivateStudent(studentId)
+      }
+      const results = await Promise.all([load(), refreshDetailIfOpen(studentId)])
+      if (results.every(Boolean)) {
+        toast('Student reactivated. Status reset to New.')
+      }
     } catch (reactivateError) {
+      setMessage(null)
       setError(errorMessage(reactivateError))
     }
   }
 
-  async function softDelete() {
-    if (!detail) return
-    if (!window.confirm('Archive this student? The record is soft-deleted and can be restored by an administrator.')) return
+  async function archiveStudent(studentId: string, name: string) {
+    if (!window.confirm(`Archive ${name}? The record is soft-deleted and removed from active lists.`)) return
     try {
-      await apiRequest(`/v1/students/${detail.student.id}`, { method: 'DELETE' })
-      setDetail(null)
-      await load()
-      toast('Student archived.')
+      if (apiMode) {
+        await apiRequest(`/v1/students/${studentId}`, { method: 'DELETE' })
+      } else {
+        localArchiveStudent(studentId)
+      }
+      if (detail?.student.id === studentId) setDetail(null)
+      if (drawerDetail?.student.id === studentId) closeDrawer()
+      setSelectedIds((prev) => prev.filter((id) => id !== studentId))
+      const refreshed = await load()
+      if (refreshed) {
+        toast(`${name} archived.`)
+      }
     } catch (deleteError) {
+      setMessage(null)
       setError(errorMessage(deleteError))
     }
   }
 
-  async function recordConsent(channel: string, decision: 'opted_in' | 'opted_out') {
-    if (!detail) return
+  async function recordConsent(studentId: string, channel: string, decision: 'opted_in' | 'opted_out') {
     try {
-      await apiRequest(`/v1/students/${detail.student.id}/consent`, {
-        method: 'POST',
-        body: JSON.stringify({ channel, status: decision, source: 'counselor_portal' }),
-      })
-      await refreshDetail()
-      toast(`Recorded ${decision.replace('_', ' ')} for ${channel}.`)
+      if (apiMode) {
+        await apiRequest(`/v1/students/${studentId}/consent`, {
+          method: 'POST',
+          body: JSON.stringify({ channel, status: decision, source: 'counselor_portal' }),
+        })
+      } else {
+        localRecordConsent(studentId, channel, decision)
+      }
+      const results = await Promise.all([refreshDetailIfOpen(studentId), load()])
+      if (results.every(Boolean)) {
+        toast(`Recorded ${decision.replace('_', ' ')} for ${channel}.`)
+      }
     } catch (consentError) {
+      setMessage(null)
       setError(errorMessage(consentError))
     }
   }
 
-  async function completeFollowUp(followUpId: string, nextStatus: 'completed' | 'cancelled') {
+  async function completeFollowUp(followUpId: string, nextStatus: 'completed' | 'cancelled', targetStudentId?: string) {
+    const sid = targetStudentId ?? detail?.student.id ?? drawerDetail?.student.id
+    if (!sid) return
     try {
-      await apiRequest(`/v1/follow-ups/${followUpId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      })
-      await Promise.all([refreshDetail(), load()])
-      toast(`Follow-up marked ${nextStatus}.`)
+      if (apiMode) {
+        await apiRequest(`/v1/follow-ups/${followUpId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ status: nextStatus }),
+        })
+      } else {
+        localCompleteFollowUp(sid, followUpId, nextStatus)
+      }
+      const results = await Promise.all([refreshDetailIfOpen(sid), load()])
+      if (results.every(Boolean)) {
+        toast(`Follow-up marked ${nextStatus}.`)
+      }
     } catch (followUpError) {
+      setMessage(null)
       setError(errorMessage(followUpError))
     }
   }
 
-  async function sendWhatsApp(body: string) {
-    if (!detail || !body.trim()) return
+  function exportStudentsCsv(onlySelected = false) {
+    const sourceRows = onlySelected && selectedIds.length > 0
+      ? students.filter((s) => selectedIds.includes(s.id))
+      : !apiMode
+        ? localListStudents({
+          q: debouncedQuery,
+          status,
+          course: courseFilter,
+          city: cityFilter,
+          counsellorId: counsellorFilter,
+          limit: 5000,
+          offset: 0,
+        }).students as ApiStudent[]
+        : students
+
+    if (sourceRows.length === 0) {
+      setError('No student records match the current selection to export.')
+      return
+    }
+
+    const csvEscape = (value: string) => `"${value.replaceAll('"', '""')}"`
+    const headers = [
+      'Student Code',
+      'Full Name',
+      'Phone',
+      'Email',
+      'City',
+      'Qualification',
+      'Preferred Course',
+      'Preferred College',
+      'Preferred City',
+      'Status',
+      'Counsellor',
+      'Consent',
+      'Created At',
+    ]
+    const lines = [
+      headers.map(csvEscape).join(','),
+      ...sourceRows.map((s) => {
+        const cName = s.counsellorName ?? counsellorMap.get(assignedId(s) ?? '')?.fullName ?? 'Unassigned'
+        return [
+          studentCode(s),
+          studentName(s),
+          s.phone,
+          s.email ?? '',
+          s.city ?? '',
+          studentEducation(s),
+          preferredCourse(s),
+          preferredCollege(s),
+          String((s as { preferredCity?: string | null }).preferredCity ?? s.city ?? ''),
+          displayStatusLabel(s),
+          cName,
+          s.consent ? 'Yes' : 'No',
+          String(s.createdAt ?? s.created_at ?? ''),
+        ].map(csvEscape).join(',')
+      }),
+    ]
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `vilasat-students-${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+    toast(`Exported ${sourceRows.length} student${sourceRows.length === 1 ? '' : 's'} to CSV.`)
+  }
+
+  async function runBulkAssign(overrideCounsellorId?: string) {
+    const targetCounsellorId = overrideCounsellorId ?? bulkCounsellorId
+    if (!targetCounsellorId || selectedIds.length === 0) return
+    setBulkBusy(true)
+    setError(null)
     try {
-      const result = await apiRequest<{ messageId: string; status: string }>(`/v1/students/${detail.student.id}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({ body: body.trim() }),
-      })
-      await refreshDetail()
-      toast(`WhatsApp message ${result.status} (${result.messageId.slice(0, 8)}…). Consent and provider policy were applied server-side.`)
-    } catch (messageError) {
-      setError(errorMessage(messageError))
+      if (apiMode) {
+        for (const id of selectedIds) {
+          await apiRequest(`/v1/students/${id}/assignments`, {
+            method: 'POST',
+            body: JSON.stringify({ counsellorId: targetCounsellorId, reason: 'Bulk assigned from Students Management' }),
+          })
+        }
+      } else {
+        localBulkStudentAction(selectedIds, { type: 'assign', counsellorId: targetCounsellorId })
+      }
+      const count = selectedIds.length
+      setSelectedIds([])
+      const results = await Promise.all([load(), loadMetadata()])
+      if (results.every(Boolean)) {
+        toast(`Assigned counsellor to ${count} selected student${count === 1 ? '' : 's'}.`)
+      }
+    } catch (err) {
+      setMessage(null)
+      setError(errorMessage(err))
+    } finally {
+      setBulkBusy(false)
     }
   }
 
-  if (!apiMode) return <><PageHeader eyebrow="Student operations" title="Students" description="Server-backed student records, college preferences and call outcomes." /><ApiRequired /></>
+  async function runBulkStatus() {
+    if (!bulkStatus || selectedIds.length === 0) return
+    if (bulkStatus === 'Not interested' && !window.confirm(`Mark ${selectedIds.length} selected student(s) as Not Interested?`)) {
+      return
+    }
+    setBulkBusy(true)
+    setError(null)
+    try {
+      if (apiMode) {
+        for (const id of selectedIds) {
+          await apiRequest(`/v1/students/${id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: bulkStatus }),
+          })
+        }
+      } else {
+        localBulkStudentAction(selectedIds, { type: 'status', status: bulkStatus })
+      }
+      const count = selectedIds.length
+      setSelectedIds([])
+      const refreshed = await load()
+      if (refreshed) {
+        toast(`Updated status to ${bulkStatus} for ${count} student${count === 1 ? '' : 's'}.`)
+      }
+    } catch (err) {
+      setMessage(null)
+      setError(errorMessage(err))
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  async function runBulkArchive() {
+    if (selectedIds.length === 0) return
+    if (!window.confirm(`Archive ${selectedIds.length} selected student record(s)? Archived students are removed from active lists.`)) {
+      return
+    }
+    setBulkBusy(true)
+    setError(null)
+    try {
+      if (apiMode) {
+        for (const id of selectedIds) {
+          await apiRequest(`/v1/students/${id}`, { method: 'DELETE' })
+        }
+      } else {
+        localBulkStudentAction(selectedIds, { type: 'archive' })
+      }
+      if (drawerDetail && selectedIds.includes(drawerDetail.student.id)) closeDrawer()
+      const count = selectedIds.length
+      setSelectedIds([])
+      const refreshed = await load()
+      if (refreshed) {
+        toast(`Archived ${count} selected student${count === 1 ? '' : 's'}.`)
+      }
+    } catch (err) {
+      setMessage(null)
+      setError(errorMessage(err))
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const allVisibleSelected = students.length > 0 && students.every((s) => selectedIds.includes(s.id))
+  const hasActiveFilters = Boolean(debouncedQuery || status !== 'all' || courseFilter !== 'all' || cityFilter !== 'all' || counsellorFilter !== 'all')
+
+  function clearAllFilters() {
+    setQuery('')
+    setDebouncedQuery('')
+    setStatus('all')
+    setCourseFilter('all')
+    setCityFilter('all')
+    setCounsellorFilter('all')
+    setPageIndex(0)
+  }
 
   const counsellorMap = useMemo(() => new Map(counsellors.map((item) => [item.id, item])), [counsellors])
 
+  const hasPageScopedApiFilter = apiMode && (courseFilter !== 'all' || cityFilter !== 'all' || counsellorFilter !== 'all')
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const startRow = total === 0 ? 0 : pageIndex * PAGE_SIZE + 1
+  const endRow = Math.min(total, (pageIndex + 1) * PAGE_SIZE)
+
+  function openActionModal(
+    kind: 'outcome' | 'reject' | 'preference' | 'whatsapp' | 'assign',
+    student: ApiStudent,
+  ) {
+    setOpenMenuId(null)
+    setActiveStudent(student)
+    setModal(kind)
+  }
+
   return (
-    <>
-      <PageHeader
-        eyebrow="Student operations"
-        title="Students"
-        description={canManage
-          ? 'Manage student records, college preferences, consent, assignments, call outcomes and follow-ups. Authorisation is enforced by the API.'
-          : 'Work the students assigned to you. Record call outcomes, update preferences, capture consent and complete follow-ups.'}
-        actions={<>
-          <button type="button" className="button button-secondary" onClick={() => void load()}><RefreshCw size={15} />Refresh</button>
-          {canManage && <button type="button" className="button button-primary" onClick={() => setModal('create')}><Plus size={15} />Add student</button>}
-        </>}
-      />
+    <div className="sm-page">
+      {detail ? (
+        <>
+          {error && <ErrorNotice message={error} onRetry={() => void refreshAll()} />}
+          <StudentProfileView
+            detail={detail}
+            apiMode={apiMode}
+            canManage={canManage}
+            colleges={colleges}
+            counsellors={counsellors}
+            courseOptions={COURSE_OPTIONS}
+            countryOptions={COUNTRY_OPTIONS}
+            languageOptions={LANGUAGE_OPTIONS}
+            whatsappLive={whatsappStatus.live}
+            initialTab={detailTab}
+            onTabChange={setDetailTab}
+            noticeMessage={message}
+            metadataError={metadataError}
+            onRetryMetadata={loadMetadata}
+            onBack={() => {
+              setDetail(null)
+              setDetailTab('overview')
+              void Promise.all([load(), loadMetadata()])
+            }}
+            onRefreshDetail={() => openDetail(detail.student.id, detailTab)}
+            onRefreshList={load}
+            onOpenOutcome={() => { setActiveStudent(detail.student); setModal('outcome') }}
+            onOpenWhatsApp={() => { setActiveStudent(detail.student); setModal('whatsapp') }}
+            onOpenAssign={() => { setActiveStudent(detail.student); setModal('assign') }}
+            onOpenReject={() => { setActiveStudent(detail.student); setModal('reject') }}
+            onReactivate={() => void reactivateStudent(detail.student.id)}
+            onArchive={() => void archiveStudent(detail.student.id, studentName(detail.student))}
+            onRecordConsent={(channel, decision) => void recordConsent(detail.student.id, channel, decision)}
+            onCompleteFollowUp={(followUpId, nextStatus) => void completeFollowUp(followUpId, nextStatus)}
+            onNotify={toast}
+            onError={setError}
+          />
+        </>
+      ) : (
+        <>
+      {/* Header matching reference screenshot */}
+      <header className="sm-header">
+        <div>
+          <h1 className="sm-title">Students Management</h1>
+          <p className="sm-subtitle">
+            {canManage
+              ? 'Manage and track your student leads'
+              : 'Manage and track your assigned student leads'}
+          </p>
+        </div>
+        <div className="sm-header-actions">
+          <button type="button" className="sm-btn sm-btn-outline" onClick={() => exportStudentsCsv(false)}>
+            <Download size={15} />
+            <span>Export CSV</span>
+          </button>
+          <button type="button" className="sm-btn sm-btn-outline" onClick={() => void refreshAll()}>
+            <RefreshCw size={15} />
+            <span>Refresh</span>
+          </button>
+          {canManage && (
+            <button type="button" className="sm-btn sm-btn-primary" onClick={() => setModal('create')}>
+              <Plus size={15} />
+              <span>Add Student</span>
+            </button>
+          )}
+          {canManage && (
+            <button type="button" className="sm-btn sm-btn-outline" onClick={() => setModal('reset')}>
+              <RotateCcw size={15} />
+              <span>Reset Data</span>
+            </button>
+          )}
+        </div>
+      </header>
 
       {message && <Notice kind="success">{message}</Notice>}
-      {error && <ErrorNotice message={error} onRetry={() => void load()} />}
+      {error && <ErrorNotice message={error} onRetry={() => void refreshAll()} />}
+      {metadataError && <ErrorNotice message={metadataError} onRetry={() => void loadMetadata()} />}
 
-      <div className="table-toolbar">
-        <div className="toolbar-group">
-          <div className="searchbox">
-            <Search size={15} />
-            <input aria-label="Search students" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name or phone" />
+      {/* 4 Summary Cards */}
+      <section className="sm-summary-grid" aria-label="Student summary statistics">
+        <button
+          type="button"
+          className={`sm-stat-card ${status === 'all' ? 'sm-stat-card-active' : ''}`}
+          onClick={() => { setStatus('all'); setPageIndex(0) }}
+        >
+          <span className="sm-stat-icon sm-stat-icon-blue"><Users size={22} /></span>
+          <span className="sm-stat-body">
+            <span className="sm-stat-label">Total Students</span>
+            <strong className="sm-stat-value">{summary.total}</strong>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`sm-stat-card ${status === 'Interested' ? 'sm-stat-card-active' : ''}`}
+          onClick={() => { setStatus('Interested'); setPageIndex(0) }}
+        >
+          <span className="sm-stat-icon sm-stat-icon-green"><Star size={22} /></span>
+          <span className="sm-stat-body">
+            <span className="sm-stat-label">Interested</span>
+            <strong className="sm-stat-value">{summary.interested}</strong>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`sm-stat-card ${status === 'Follow-up' ? 'sm-stat-card-active' : ''}`}
+          onClick={() => { setStatus('Follow-up'); setPageIndex(0) }}
+        >
+          <span className="sm-stat-icon sm-stat-icon-amber"><CalendarClock size={22} /></span>
+          <span className="sm-stat-body">
+            <span className="sm-stat-label">Follow-up</span>
+            <strong className="sm-stat-value">{summary.followUp}</strong>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`sm-stat-card ${status === 'Not Answered' ? 'sm-stat-card-active' : ''}`}
+          onClick={() => { setStatus('Not Answered'); setPageIndex(0) }}
+        >
+          <span className="sm-stat-icon sm-stat-icon-purple"><XCircle size={22} /></span>
+          <span className="sm-stat-body">
+            <span className="sm-stat-label">Not Answered</span>
+            <strong className="sm-stat-value">{summary.notAnswered}</strong>
+          </span>
+        </button>
+      </section>
+
+      {/* Search + Advanced Filters + Status Filter Pills */}
+      <section className="sm-toolbar-card">
+        <div className="sm-toolbar-row">
+          <div className="sm-search-wrap">
+            <Search size={16} className="sm-search-icon" />
+            <input
+              aria-label="Search students by name, phone, email, or counsellor"
+              className="sm-search-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search by name, phone, email, or counsellor..."
+            />
+            {query && (
+              <button
+                type="button"
+                className="sm-search-clear"
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
-          <select className="filter-select" aria-label="Filter students by status" value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="all">All statuses</option>
-            {STATUS_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-          </select>
+
+          <div className="sm-adv-filters">
+            <select
+              aria-label="Filter by course"
+              className="sm-filter-select"
+              value={courseFilter}
+              onChange={(e) => { setCourseFilter(e.target.value); setPageIndex(0) }}
+            >
+              <option value="all">All Courses</option>
+              {availableCourses.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+
+            <select
+              aria-label="Filter by city"
+              className="sm-filter-select"
+              value={cityFilter}
+              onChange={(e) => { setCityFilter(e.target.value); setPageIndex(0) }}
+            >
+              <option value="all">All Cities</option>
+              {availableCities.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+
+            <select
+              aria-label="Filter by counsellor"
+              className="sm-filter-select"
+              value={counsellorFilter}
+              onChange={(e) => { setCounsellorFilter(e.target.value); setPageIndex(0) }}
+            >
+              <option value="all">All Counsellors</option>
+              <option value="unassigned">Unassigned</option>
+              {counsellors.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+            </select>
+
+            {hasActiveFilters && (
+              <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" onClick={clearAllFilters}>
+                <X size={13} /> Clear
+              </button>
+            )}
+          </div>
         </div>
-        <span className="muted" style={{ fontSize: 11 }}>Showing {students.length} of {total}</span>
-      </div>
 
-      {loading && <Loading label="Loading students…" />}
-      <div className="table-panel"><div className="table-wrap">
-        <table>
-          <thead><tr><th>Student</th><th>Status</th><th>Call</th><th>Preferences</th><th>Consent</th><th>Counsellor</th><th>Updated</th></tr></thead>
-          <tbody>
-            {students.map((student) => (
-              <tr key={student.id} onClick={() => void openDetail(student.id)} style={{ cursor: 'pointer' }}>
-                <td>
-                  <span className="lead-name">{studentName(student)}</span>
-                  <span className="lead-phone">{student.phone}{student.city ? ` · ${student.city}` : ''}</span>
-                </td>
-                <td><Badge value={student.status} /></td>
-                <td><Badge value={callStatus(student)} /></td>
-                <td>{student.collegeCount ?? 0}</td>
-                <td><span className={student.consent ? 'consent-yes' : 'consent-no'}>{student.consent ? '✓ Recorded' : '○ Missing'}</span></td>
-                <td>{student.counsellorName ?? counsellorMap.get(assignedId(student) ?? '')?.fullName ?? 'Unassigned'}</td>
-                <td>{formatDate(updatedAt(student))}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!students.length && !loading && <EmptyPanel title="No students found" detail="Change the filters, add a student, or import leads from a Meta Ads/Campaign integration." />}
-      </div></div>
+        <div className="sm-filter-pills" role="tablist" aria-label="Filter students by status">
+          {STATUS_FILTERS.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              role="tab"
+              aria-selected={status === item.value}
+              className={`sm-filter-pill ${status === item.value ? 'active' : ''}`}
+              onClick={() => {
+                setStatus(item.value)
+                setPageIndex(0)
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      </section>
 
-      {detailLoading && <Loading label="Loading student profile…" />}
-
-      {detail && (
-        <Dialog wide title={studentName(detail.student)} subtitle={`${detail.student.phone}${detail.student.email ? ` · ${detail.student.email}` : ''}`} onClose={() => setDetail(null)}>
-          <div className="student-actions">
-            <button type="button" className="button button-primary button-small" onClick={() => setModal('outcome')}><PhoneCall size={14} />Record call outcome</button>
-            <button type="button" className="button button-secondary button-small" onClick={() => setModal('preference')}><Plus size={14} />College preference</button>
-            <button type="button" className="button button-secondary button-small" onClick={() => setModal('reject')}>Mark not interested</button>
-            {canManage && <button type="button" className="button button-secondary button-small" onClick={() => void reactivate()}>Reactivate</button>}
-            {canManage && <button type="button" className="button button-danger button-small" onClick={() => void softDelete()}>Archive</button>}
+      {/* Bulk Actions Bar */}
+      {selectedIds.length > 0 && (
+        <section className="sm-bulk-bar" aria-label="Bulk student actions">
+          <div className="sm-bulk-count">
+            <strong>{selectedIds.length}</strong> student{selectedIds.length === 1 ? '' : 's'} selected
           </div>
-
-          <div className="detail-grid">
-            <section className="setting-card">
-              <h3>Profile</h3>
-              <dl className="detail-list">
-                <dt>Status</dt><dd><Badge value={detail.student.status} /></dd>
-                <dt>Call status</dt><dd><Badge value={callStatus(detail.student)} /></dd>
-                <dt>Follow-up</dt><dd><Badge value={followUpStatus(detail.student)} /></dd>
-                <dt>Attempts</dt><dd>{detail.student.call_attempt_count ?? detail.student.callAttemptCount ?? 0}</dd>
-                <dt>Preferred course</dt><dd>{detail.student.preferred_course ?? detail.student.preferredCourse ?? '—'}</dd>
-                <dt>Preferred language</dt><dd>{detail.student.preferred_language ?? detail.student.preferredLanguage ?? '—'}</dd>
-                <dt>Source</dt><dd>{detail.student.source ?? '—'}</dd>
-                <dt>Rejection reason</dt><dd>{detail.student.rejection_reason ?? '—'}</dd>
-                <dt>Next retry</dt><dd>{formatDateTime(detail.student.next_retry_at ?? null)}</dd>
-              </dl>
-              {canManage && (
-                <div className="field">
-                  <label htmlFor="assign-counsellor">Assigned counsellor</label>
-                  <select
-                    id="assign-counsellor"
-                    value={assignedId(detail.student) ?? ''}
-                    onChange={(event) => { if (event.target.value) void assignCounsellor(event.target.value) }}
-                  >
-                    <option value="">Unassigned</option>
-                    {counsellors.map((counsellor) => <option key={counsellor.id} value={counsellor.id}>{counsellor.fullName} ({counsellor.activeLeads} active)</option>)}
-                  </select>
-                </div>
-              )}
-            </section>
-
-            <section className="setting-card">
-              <h3>Consent</h3>
-              <p className="field-hint">Server-side consent blocks calls and WhatsApp even when a counsellor tries to send.</p>
-              <div className="consent-table">
-                {CHANNELS.map((channel) => (
-                  <div key={channel} className="consent-row">
-                    <span>{channel}</span>
-                    <button type="button" className="button button-secondary button-small" onClick={() => void recordConsent(channel, 'opted_in')}>Opt in</button>
-                    <button type="button" className="button button-danger button-small" onClick={() => void recordConsent(channel, 'opted_out')}>Opt out</button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
-
-          <section className="setting-card">
-            <h3>College preferences</h3>
-            {detail.preferences.length === 0 && <p className="muted">No active preferences.</p>}
-            {detail.preferences.map((preference) => (
-              <div key={preference.id} className="preference-row">
-                <div>
-                  <strong>{preference.collegeName}</strong>
-                  <span className="muted">{preference.courseName ?? 'Any course'} · priority {preference.priority} · {preference.interestLevel}</span>
-                </div>
+          <div className="sm-bulk-controls">
+            {canManage && counsellors.length > 0 && (
+              <div className="sm-bulk-group">
+                <select
+                  aria-label="Bulk assign counsellor"
+                  className="sm-filter-select"
+                  value={bulkCounsellorId || counsellors[0]?.id || ''}
+                  onChange={(e) => setBulkCounsellorId(e.target.value)}
+                >
+                  {counsellors.map((c) => <option key={c.id} value={c.id}>{c.fullName}</option>)}
+                </select>
                 <button
                   type="button"
-                  className="button button-secondary button-small"
-                  onClick={() => void apiRequest(`/v1/students/${detail.student.id}/college-preferences/${preference.id}`, { method: 'DELETE' })
-                    .then(() => refreshDetail()).catch((withdrawError) => setError(errorMessage(withdrawError)))}
-                >Withdraw</button>
+                  className="sm-btn sm-btn-outline sm-btn-sm"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    const targetId = bulkCounsellorId || counsellors[0]?.id || ''
+                    if (targetId) {
+                      setBulkCounsellorId(targetId)
+                      void runBulkAssign(targetId)
+                    }
+                  }}
+                >
+                  <UserCheck size={13} /> Assign
+                </button>
               </div>
-            ))}
-            {detail.campaigns.length > 0 && (
-              <p className="field-hint">Associated campaigns: {detail.campaigns.map((campaign) => campaign.name).join(', ')}</p>
             )}
-          </section>
-
-          <div className="detail-grid">
-            <section className="setting-card">
-              <h3>Follow-ups</h3>
-              <FollowUpForm studentId={detail.student.id} onCreated={() => void refreshDetail()} onError={setError} />
-              {detail.followUps.length === 0 && <p className="muted">No follow-ups yet.</p>}
-              {detail.followUps.map((followUp) => (
-                <div key={followUp.id} className="preference-row">
-                  <div>
-                    <strong>{followUp.kind} #{followUp.sequence}</strong>
-                    <span className="muted">{formatDateTime(followUp.dueAt)} · {followUp.status}</span>
-                  </div>
-                  {followUp.status === 'pending' && (
-                    <div className="toolbar-group">
-                      <button type="button" className="button button-secondary button-small" onClick={() => void completeFollowUp(followUp.id, 'completed')}>Complete</button>
-                      <button type="button" className="button button-secondary button-small" onClick={() => void completeFollowUp(followUp.id, 'cancelled')}>Cancel</button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </section>
-
-            <section className="setting-card">
-              <h3>WhatsApp</h3>
-              <p className="field-hint">Messages are queued by the server and sent only when consent and a provider are available. The mock provider never delivers.</p>
-              <WhatsAppForm onSend={sendWhatsApp} />
-              {detail.messages.map((item) => (
-                <div key={item.id} className="preference-row">
-                  <div><strong><Badge value={item.status} /></strong><span className="muted">{formatDateTime(item.createdAt)} · {item.provider}</span></div>
-                  <span className="muted">{item.error ?? ''}</span>
-                </div>
-              ))}
-            </section>
+            <div className="sm-bulk-group">
+              <select
+                aria-label="Bulk change status"
+                className="sm-filter-select"
+                value={bulkStatus}
+                onChange={(e) => setBulkStatus(e.target.value)}
+              >
+                {['New', 'Contacted', 'Interested', 'Follow-up', 'Not Answered', 'Not interested'].map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+              <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" disabled={bulkBusy} onClick={() => void runBulkStatus()}>
+                Update Status
+              </button>
+            </div>
+            <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" onClick={() => exportStudentsCsv(true)}>
+              <Download size={13} /> Export Selected
+            </button>
+            {canManage && (
+              <button type="button" className="sm-btn sm-btn-danger-outline sm-btn-sm" disabled={bulkBusy} onClick={() => void runBulkArchive()}>
+                <Trash2 size={13} /> Archive
+              </button>
+            )}
+            <button type="button" className="sm-link-btn" onClick={() => setSelectedIds([])}>
+              Clear selection
+            </button>
           </div>
-
-          <div className="detail-grid">
-            <section className="setting-card">
-              <h3>Recent interactions</h3>
-              {detail.interactions.length === 0 && <p className="muted">No interactions recorded.</p>}
-              {detail.interactions.slice(0, 10).map((interaction) => (
-                <div key={interaction.id} className="preference-row">
-                  <div><strong>{interaction.kind} · {interaction.outcome ?? 'logged'}</strong><span className="muted">{formatDateTime(interaction.occurredAt)} · {interaction.counsellorName ?? 'system'}</span></div>
-                  <span className="muted">{interaction.notes ?? ''}</span>
-                </div>
-              ))}
-            </section>
-            <section className="setting-card">
-              <h3>Call summaries</h3>
-              {detail.summaries.length === 0 && <p className="muted">No summaries yet. Call outcomes and transcripts create reviewable drafts.</p>}
-              {detail.summaries.map((summary) => (
-                <div key={summary.id} className="preference-row">
-                  <div><strong>{summary.interestLevel ?? 'unknown'} interest</strong><span className="muted">{formatDateTime(summary.createdAt)} · {summary.source}</span></div>
-                  <span className="muted">{summary.summary}</span>
-                </div>
-              ))}
-            </section>
-          </div>
-        </Dialog>
+        </section>
       )}
 
-      {modal === 'create' && <StudentForm onClose={() => setModal(null)} colleges={colleges} counsellors={counsellors} onSaved={(id) => { setModal(null); void load(); void openDetail(id); toast('Student created.') }} />}
-      {modal === 'outcome' && detail && <OutcomeForm student={detail.student} colleges={colleges} onClose={() => setModal(null)} onSaved={(resultText) => { setModal(null); void Promise.all([refreshDetail(), load()]); toast(resultText) }} onError={setError} />}
-      {modal === 'reject' && detail && <RejectForm studentId={detail.student.id} onClose={() => setModal(null)} onSaved={() => { setModal(null); void Promise.all([refreshDetail(), load()]); toast('Marked not interested with a recorded reason.') }} onError={setError} />}
-      {modal === 'preference' && detail && <PreferenceForm studentId={detail.student.id} colleges={colleges} onClose={() => setModal(null)} onSaved={() => { setModal(null); void refreshDetail(); toast('College preference saved and linked to active campaigns.') }} onError={setError} />}
-    </>
+      {loading && <Loading label="Loading student records…" />}
+
+      {/* Students Table + Optional Side Details Drawer */}
+      <div className={`sm-workspace-split ${drawerDetail ? 'has-drawer' : ''}`}>
+      <section className="sm-table-card">
+        <div className="sm-table-wrap">
+          <table className="sm-table">
+            <thead>
+              <tr>
+                <th className="sm-col-check">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible students"
+                    checked={allVisibleSelected}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setSelectedIds(students.map((s) => s.id))
+                      } else {
+                        setSelectedIds([])
+                      }
+                    }}
+                  />
+                </th>
+                <th>Student Name</th>
+                <th>Phone</th>
+                <th>Education</th>
+                <th>Course &amp; City</th>
+                <th>Status</th>
+                <th>Counsellor</th>
+                <th className="sm-col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {students.map((student) => {
+                const name = studentName(student)
+                const label = displayStatusLabel(student)
+                const counsellorDisplay = student.counsellorName
+                  ?? counsellorMap.get(assignedId(student) ?? '')?.fullName
+                  ?? 'Unassigned'
+                const isMenuOpen = openMenuId === student.id
+                const isSelected = selectedIds.includes(student.id)
+                const isDrawerOpen = drawerDetail?.student.id === student.id
+
+                return (
+                  <tr
+                    key={student.id}
+                    tabIndex={0}
+                    aria-label={`Open details for ${name}`}
+                    className={`sm-table-row ${isDrawerOpen ? 'sm-table-row-active' : ''}`}
+                    onClick={(e) => void openDrawer(student.id, 'overview', e.currentTarget)}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return
+                      const target = e.target as HTMLElement | null
+                      if (target && target !== e.currentTarget && target.closest('button, a, input, select, textarea')) return
+                      e.preventDefault()
+                      void openDrawer(student.id, 'overview', e.currentTarget)
+                    }}
+                  >
+                    <td className="sm-col-check" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${name}`}
+                        checked={isSelected}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedIds((prev) => Array.from(new Set([...prev, student.id])))
+                          } else {
+                            setSelectedIds((prev) => prev.filter((id) => id !== student.id))
+                          }
+                        }}
+                      />
+                    </td>
+                    <td>
+                      <div className="sm-student-cell">
+                        <span className={`sm-avatar ${avatarTone(name)}`}>{initials(name)}</span>
+                        <div>
+                          <div className="sm-student-name">{name}</div>
+                          <div className="sm-student-sub">
+                            {studentCode(student)}
+                            {student.email ? ` · ${student.email}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="sm-cell-nowrap">{student.phone}</td>
+                    <td>{studentEducation(student)}</td>
+                    <td>
+                      <div>{preferredCourse(student) || '—'}</div>
+                      {(student.city || (student as { preferredCity?: string | null }).preferredCity) && (
+                        <div className="sm-student-sub">
+                          {(student as { preferredCity?: string | null }).preferredCity || student.city}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`sm-pill ${statusPillClass(label)}`}>{label}</span>
+                    </td>
+                    <td>{counsellorDisplay}</td>
+                    <td className="sm-col-actions" onClick={(event) => event.stopPropagation()}>
+                      <div className="sm-action-group">
+                        <button
+                          type="button"
+                          className="sm-view-btn"
+                          onClick={() => void openDetail(student.id, 'overview')}
+                        >
+                          <span>View</span>
+                          <ChevronDown size={13} />
+                        </button>
+                        <div className="sm-menu-anchor">
+                          <button
+                            type="button"
+                            className="sm-dots-btn"
+                            aria-label={`Actions for ${name}`}
+                            aria-expanded={isMenuOpen}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              setOpenMenuId(isMenuOpen ? null : student.id)
+                            }}
+                          >
+                            <MoreHorizontal size={16} />
+                          </button>
+                          {isMenuOpen && (
+                            <div className="sm-dropdown" role="menu" onClick={(event) => event.stopPropagation()}>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => { setOpenMenuId(null); void openDrawer(student.id, 'overview') }}
+                              >
+                                <Users size={14} /> Quick Details Drawer
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => { setOpenMenuId(null); void openDetail(student.id, 'overview') }}
+                              >
+                                <Users size={14} /> Full Profile
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => openActionModal('outcome', student)}
+                              >
+                                <PhoneCall size={14} /> Record Call Outcome
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => openActionModal('preference', student)}
+                              >
+                                <Star size={14} /> Add Preference
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => openActionModal('whatsapp', student)}
+                              >
+                                <MessageCircle size={14} /> WhatsApp Message
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item"
+                                onClick={() => { setOpenMenuId(null); void openDrawer(student.id, 'followups') }}
+                              >
+                                <History size={14} /> Follow-ups &amp; History
+                              </button>
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="sm-dropdown-item"
+                                  onClick={() => openActionModal('assign', student)}
+                                >
+                                  <UserCheck size={14} /> Assign Counsellor
+                                </button>
+                              )}
+                              {canManage && ['Not interested', 'Not Answered', 'Unresolved'].includes(student.status) && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="sm-dropdown-item"
+                                  onClick={() => { setOpenMenuId(null); void reactivateStudent(student.id) }}
+                                >
+                                  <RefreshCw size={14} /> Reactivate Student
+                                </button>
+                              )}
+                              <div className="sm-dropdown-divider" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="sm-dropdown-item sm-dropdown-danger"
+                                onClick={() => openActionModal('reject', student)}
+                              >
+                                <XCircle size={14} /> Reject Student
+                              </button>
+                              {canManage && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="sm-dropdown-item sm-dropdown-danger"
+                                  onClick={() => { setOpenMenuId(null); void archiveStudent(student.id, name) }}
+                                >
+                                  <AlertTriangle size={14} /> Archive Record
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+
+          {!students.length && !loading && (
+            <div className="sm-empty-wrap">
+              <EmptyPanel
+                title="No matching students found"
+                detail={
+                  hasActiveFilters
+                    ? 'Try clearing your search or selecting different filters.'
+                    : 'No student records yet. Click "+ Add Student" to register your first student.'
+                }
+              />
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  className="sm-btn sm-btn-outline"
+                  onClick={clearAllFilters}
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Pagination Footer */}
+        <div className="sm-table-footer">
+          <span className="sm-footer-meta">
+            {hasPageScopedApiFilter
+              ? `Showing ${students.length} matching on page ${pageIndex + 1} (${serverPageCount} loaded · ${total} total; course/city/counsellor filters apply to current page)`
+              : `Showing ${startRow}–${endRow} of ${total} student${total === 1 ? '' : 's'}`}
+          </span>
+          {total > PAGE_SIZE && (
+            <div className="sm-pagination">
+              <button
+                type="button"
+                className="sm-page-btn"
+                disabled={pageIndex === 0 || loading}
+                onClick={() => setPageIndex((current) => Math.max(0, current - 1))}
+              >
+                <ChevronLeft size={14} /> Previous
+              </button>
+              <span className="sm-page-info">Page {pageIndex + 1} of {totalPages}</span>
+              <button
+                type="button"
+                className="sm-page-btn"
+                disabled={pageIndex + 1 >= totalPages || loading}
+                onClick={() => setPageIndex((current) => Math.min(totalPages - 1, current + 1))}
+              >
+                Next <ChevronRight size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {drawerDetail && (
+        <StudentDetailsDrawer
+          detail={drawerDetail}
+          apiMode={apiMode}
+          canManage={canManage}
+          colleges={colleges}
+          counsellors={counsellors}
+          courseOptions={COURSE_OPTIONS}
+          countryOptions={COUNTRY_OPTIONS}
+          languageOptions={LANGUAGE_OPTIONS}
+          initialTab={drawerTab}
+          disableEscape={Boolean(modal)}
+          onClose={closeDrawer}
+          onOpenFullProfile={() => void openDetail(drawerDetail.student.id, 'overview')}
+          onOpenOutcome={() => { setActiveStudent(drawerDetail.student as ApiStudent); setModal('outcome') }}
+          onOpenAssign={() => { setActiveStudent(drawerDetail.student as ApiStudent); setModal('assign') }}
+          onOpenReject={() => { setActiveStudent(drawerDetail.student as ApiStudent); setModal('reject') }}
+          onReactivate={() => void reactivateStudent(drawerDetail.student.id)}
+          onRecordConsent={(channel, decision) => recordConsent(drawerDetail.student.id, channel, decision)}
+          onCompleteFollowUp={(followUpId, nextStatus) => completeFollowUp(followUpId, nextStatus, drawerDetail.student.id)}
+          onRefresh={async () => {
+            const results = await Promise.all([openDrawer(drawerDetail.student.id, drawerTab), load(), loadMetadata()])
+            return results.every(Boolean)
+          }}
+          onNotify={toast}
+          onError={setError}
+        />
+      )}
+      </div>
+
+      {detailLoading && <Loading label="Loading student profile…" />}
+        </>
+      )}
+
+      {/* Add Student Modal */}
+      {modal === 'create' && (
+        <AddStudentModal
+          apiMode={apiMode}
+          colleges={colleges}
+          counsellors={counsellors}
+          onClose={() => setModal(null)}
+          onSaved={(createdId) => {
+            setModal(null)
+            void (async () => {
+              const results = await Promise.all([load(), openDetail(createdId, 'overview')])
+              if (results.every(Boolean)) {
+                toast('Student registered successfully.')
+              }
+            })()
+          }}
+        />
+      )}
+
+      {/* Record Call Outcome Modal */}
+      {modal === 'outcome' && activeStudent && (
+        <CallOutcomeModal
+          apiMode={apiMode}
+          student={activeStudent}
+          onClose={() => setModal(null)}
+          onSaved={(resultText) => {
+            setModal(null)
+            void (async () => {
+              const results = await Promise.all([load(), refreshDetailIfOpen(activeStudent.id)])
+              if (results.every(Boolean)) {
+                toast(resultText)
+              }
+            })()
+          }}
+        />
+      )}
+
+      {/* Add Preference Modal */}
+      {modal === 'preference' && activeStudent && (
+        <AddPreferenceModal
+          apiMode={apiMode}
+          student={activeStudent}
+          colleges={colleges}
+          onClose={() => setModal(null)}
+          onSaved={() => {
+            setModal(null)
+            void (async () => {
+              const results = await Promise.all([load(), refreshDetailIfOpen(activeStudent.id)])
+              if (results.every(Boolean)) {
+                toast('Student preferences saved.')
+              }
+            })()
+          }}
+        />
+      )}
+
+      {/* WhatsApp Message Modal */}
+      {modal === 'whatsapp' && activeStudent && (
+        <WhatsAppModal
+          apiMode={apiMode}
+          student={activeStudent}
+          consents={detail?.student.id === activeStudent.id ? detail.consents : undefined}
+          whatsappStatus={whatsappStatus}
+          onRecordConsent={() => recordConsent(activeStudent.id, 'whatsapp', 'opted_in')}
+          onClose={() => setModal(null)}
+          onSent={(live) => {
+            setModal(null)
+            void (async () => {
+              const results = await Promise.all([load(), refreshDetailIfOpen(activeStudent.id)])
+              if (results.every(Boolean)) {
+                toast(
+                  live
+                    ? 'WhatsApp message queued for delivery.'
+                    : 'WhatsApp message recorded in mock mode (not delivered to phone).',
+                )
+              }
+            })()
+          }}
+        />
+      )}
+
+      {/* Assign Counsellor Modal */}
+      {modal === 'assign' && activeStudent && (
+        <AssignCounsellorModal
+          student={activeStudent}
+          counsellors={counsellors}
+          onClose={() => setModal(null)}
+          onAssign={async (counsellorId, reason) => {
+            await assignCounsellor(activeStudent.id, counsellorId, reason)
+            setModal(null)
+          }}
+        />
+      )}
+
+      {/* Reject Student Modal */}
+      {modal === 'reject' && activeStudent && (
+        <RejectStudentModal
+          apiMode={apiMode}
+          student={activeStudent}
+          onClose={() => setModal(null)}
+          onRejected={() => {
+            setModal(null)
+            void (async () => {
+              const results = await Promise.all([load(), refreshDetailIfOpen(activeStudent.id)])
+              if (results.every(Boolean)) {
+                toast(`${studentName(activeStudent)} marked as Not Interested.`)
+              }
+            })()
+          }}
+        />
+      )}
+
+      {/* Reset Data Confirmation Modal */}
+      {modal === 'reset' && (
+        <ResetDataModal
+          apiMode={apiMode}
+          totalStudents={summary.total}
+          onClose={() => setModal(null)}
+          onReset={(archivedCount) => {
+            setModal(null)
+            setDetail(null)
+            closeDrawer()
+            setPageIndex(0)
+            void (async () => {
+              const refreshed = await load()
+              if (refreshed) {
+                toast(
+                  apiMode
+                    ? `Reset complete. ${archivedCount} student record${archivedCount === 1 ? '' : 's'} archived.`
+                    : 'Mock student data restored to initial sample records.',
+                )
+              }
+            })()
+          }}
+        />
+      )}
+    </div>
   )
 }
 
-function StudentForm({ colleges, counsellors, onClose, onSaved }: {
+function AddStudentModal({
+  apiMode,
+  colleges,
+  counsellors,
+  onClose,
+  onSaved,
+}: {
+  apiMode: boolean
   colleges: College[]
   counsellors: Counsellor[]
   onClose: () => void
@@ -492,13 +1627,15 @@ function StudentForm({ colleges, counsellors, onClose, onSaved }: {
   const [fullName, setFullName] = useState('')
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
+  const [qualification, setQualification] = useState('12th Grade')
   const [city, setCity] = useState('')
-  const [course, setCourse] = useState('')
-  const [language, setLanguage] = useState('')
+  const [course, setCourse] = useState('B.Tech')
+  const [country, setCountry] = useState('India')
+  const [collegeSelection, setCollegeSelection] = useState('')
+  const [language, setLanguage] = useState('English')
   const [source, setSource] = useState('manual')
-  const [consent, setConsent] = useState(false)
+  const [consent, setConsent] = useState(true)
   const [counsellorId, setCounsellorId] = useState('')
-  const [collegeId, setCollegeId] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -506,16 +1643,29 @@ function StudentForm({ colleges, counsellors, onClose, onSaved }: {
     setSaving(true)
     setError(null)
     try {
-      const result = await apiRequest<{ student: ApiStudent }>('/v1/students', {
-        method: 'POST',
-        body: JSON.stringify({
-          fullName, phone, email: email || undefined, city: city || undefined,
-          preferredCourse: course || undefined, preferredLanguage: language || undefined,
-          source, consent, consentSource: consent ? 'manual_entry' : undefined,
-          assignedCounselorId: counsellorId || undefined,
-          collegePreferences: collegeId ? [{ collegeId }] : undefined,
-        }),
-      })
+      const matchedCollege = colleges.find((c) => c.id === collegeSelection)
+      const payload = {
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        email: email.trim() || undefined,
+        qualification: qualification || undefined,
+        city: city.trim() || undefined,
+        preferredCourse: course || undefined,
+        preferredCountry: country || undefined,
+        preferredCollege: matchedCollege ? matchedCollege.name : (collegeSelection || undefined),
+        preferredLanguage: language || undefined,
+        source: source.trim() || 'manual',
+        consent,
+        consentSource: consent ? 'manual_entry' : undefined,
+        assignedCounselorId: counsellorId || undefined,
+        collegePreferences: matchedCollege ? [{ collegeId: matchedCollege.id }] : undefined,
+      }
+      const result = apiMode
+        ? await apiRequest<{ student: ApiStudent }>('/v1/students', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+        : localCreateStudent(payload)
       onSaved(result.student.id)
     } catch (saveError) {
       setError(errorMessage(saveError))
@@ -525,176 +1675,652 @@ function StudentForm({ colleges, counsellors, onClose, onSaved }: {
   }
 
   return (
-    <Dialog title="Add student" subtitle="Automatic assignment and campaign association follow the organization settings." onClose={onClose}>
+    <Dialog
+      title="Add Student"
+      subtitle="Register a new student lead in the database."
+      onClose={onClose}
+    >
       {error && <ErrorNotice message={error} />}
       <div className="form-grid">
-        <div className="field"><label htmlFor="student-name">Full name</label><input id="student-name" value={fullName} onChange={(event) => setFullName(event.target.value)} /></div>
-        <div className="field"><label htmlFor="student-phone">Phone</label><input id="student-phone" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 98765 43210" /></div>
-        <div className="field"><label htmlFor="student-email">Email</label><input id="student-email" value={email} onChange={(event) => setEmail(event.target.value)} /></div>
-        <div className="field"><label htmlFor="student-city">City</label><input id="student-city" value={city} onChange={(event) => setCity(event.target.value)} /></div>
-        <div className="field"><label htmlFor="student-course">Preferred course</label><input id="student-course" value={course} onChange={(event) => setCourse(event.target.value)} /></div>
-        <div className="field"><label htmlFor="student-language">Preferred language</label><input id="student-language" value={language} onChange={(event) => setLanguage(event.target.value)} placeholder="Telugu" /></div>
-        <div className="field"><label htmlFor="student-source">Source</label><input id="student-source" value={source} onChange={(event) => setSource(event.target.value)} /></div>
-        <div className="field"><label htmlFor="student-college">College preference</label>
-          <select id="student-college" value={collegeId} onChange={(event) => setCollegeId(event.target.value)}>
-            <option value="">None</option>
-            {colleges.map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}
+        <div className="field">
+          <label htmlFor="add-student-name">Full Name *</label>
+          <input
+            id="add-student-name"
+            value={fullName}
+            onChange={(event) => setFullName(event.target.value)}
+            placeholder="e.g. Ananya Sharma"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-phone">Phone Number *</label>
+          <input
+            id="add-student-phone"
+            value={phone}
+            onChange={(event) => setPhone(event.target.value)}
+            placeholder="+91 98765 43210"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-email">Email Address</label>
+          <input
+            id="add-student-email"
+            type="email"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="student@email.com"
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-edu">Education</label>
+          <select id="add-student-edu" value={qualification} onChange={(event) => setQualification(event.target.value)}>
+            {EDUCATION_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </div>
-        <div className="field"><label htmlFor="student-counsellor">Assign counsellor</label>
-          <select id="student-counsellor" value={counsellorId} onChange={(event) => setCounsellorId(event.target.value)}>
-            <option value="">Automatic / unassigned</option>
-            {counsellors.map((counsellor) => <option key={counsellor.id} value={counsellor.id}>{counsellor.fullName}</option>)}
+        <div className="field">
+          <label htmlFor="add-student-course">Course Interest</label>
+          <select id="add-student-course" value={course} onChange={(event) => setCourse(event.target.value)}>
+            {COURSE_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
         </div>
-        <label className="check-field"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />Consent recorded for contact</label>
+        <div className="field">
+          <label htmlFor="add-student-country">Preferred Country</label>
+          <select id="add-student-country" value={country} onChange={(event) => setCountry(event.target.value)}>
+            {COUNTRY_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-college">Preferred College</label>
+          <select id="add-student-college" value={collegeSelection} onChange={(event) => setCollegeSelection(event.target.value)}>
+            <option value="">Select college / tier</option>
+            {colleges.map((college) => (
+              <option key={college.id} value={college.id}>{college.name}</option>
+            ))}
+            {GENERAL_COLLEGE_TIERS.map((tier) => (
+              <option key={tier} value={tier}>{tier}</option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-language">Preferred Language</label>
+          <select id="add-student-language" value={language} onChange={(event) => setLanguage(event.target.value)}>
+            {LANGUAGE_OPTIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-city">City</label>
+          <input id="add-student-city" value={city} onChange={(event) => setCity(event.target.value)} placeholder="Hyderabad" />
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-counsellor">Assign Counsellor</label>
+          <select id="add-student-counsellor" value={counsellorId} onChange={(event) => setCounsellorId(event.target.value)}>
+            <option value="">Automatic / Unassigned</option>
+            {counsellors.map((c) => <option key={c.id} value={c.id}>{c.fullName} ({c.activeLeads} active)</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="add-student-source">Source</label>
+          <input id="add-student-source" value={source} onChange={(event) => setSource(event.target.value)} />
+        </div>
+        <div className="field" style={{ justifyContent: 'end' }}>
+          <label className="check-field" style={{ marginTop: 18 }}>
+            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+            <span>WhatsApp &amp; call consent recorded</span>
+          </label>
+        </div>
       </div>
       <div className="modal-actions">
-        <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="button button-primary" disabled={saving || fullName.trim().length < 2 || phone.trim().length < 6} onClick={() => void submit()}>{saving ? 'Saving…' : 'Create student'}</button>
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button
+          type="button"
+          className="sm-btn sm-btn-primary"
+          disabled={saving || fullName.trim().length < 2 || phone.trim().length < 6}
+          onClick={() => void submit()}
+        >
+          <UserPlus size={15} /> {saving ? 'Saving…' : 'Save Student'}
+        </button>
       </div>
     </Dialog>
   )
 }
 
-function OutcomeForm({ student, colleges, onClose, onSaved, onError }: {
+function CallOutcomeModal({
+  apiMode,
+  student,
+  onClose,
+  onSaved,
+}: {
+  apiMode: boolean
   student: ApiStudent
-  colleges: College[]
   onClose: () => void
   onSaved: (message: string) => void
-  onError: (message: string) => void
 }) {
-  const [outcome, setOutcome] = useState('Interested')
+  const [outcome, setOutcome] = useState<string>('Follow-up Required')
+  const [followUpDate, setFollowUpDate] = useState(() => {
+    const tomorrow = new Date(Date.now() + 86_400_000)
+    return tomorrow.toISOString().slice(0, 10)
+  })
   const [notes, setNotes] = useState('')
-  const [transcript, setTranscript] = useState('')
-  const [followUpInHours, setFollowUpInHours] = useState('24')
-  const [rejectionReason, setRejectionReason] = useState('')
-  const [collegeId, setCollegeId] = useState('')
+  const [rejectionReason, setRejectionReason] = useState<string>(REJECTION_REASONS[0])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [retryText, setRetryText] = useState<string | null>(null)
+  const [retryNote, setRetryNote] = useState<string | null>(null)
 
   async function submit() {
     setSaving(true)
     setError(null)
     try {
-      const result = await apiRequest<{ retry: { done: boolean; reason: string } | null }>(`/v1/students/${student.id}/call-outcome`, {
-        method: 'POST',
-        body: JSON.stringify({
-          outcome,
-          notes: notes || undefined,
-          transcript: transcript || undefined,
-          followUpInHours: Number(followUpInHours) || undefined,
-          rejectionReason: outcome === 'Not interested' && rejectionReason ? rejectionReason : undefined,
-          collegePreferences: collegeId ? [{ collegeId, interestLevel: outcome === 'Interested' ? 'high' : 'medium' }] : undefined,
-        }),
-      })
-      if (result.retry && !result.retry.done && result.retry.reason) {
-        setRetryText(result.retry.reason)
-        setSaving(false)
-        return
+      const payload = {
+        outcome,
+        followUpDate: outcome !== 'Not Interested' && followUpDate ? followUpDate : undefined,
+        notes: notes.trim() || undefined,
+        rejectionReason: outcome === 'Not Interested' ? rejectionReason : undefined,
       }
-      onSaved(result.retry?.done ? 'Call recorded. Maximum attempts reached; student preserved as unresolved.' : 'Call outcome recorded, follow-up scheduled and college interest captured.')
+      const result = apiMode
+        ? await apiRequest<{ retry: { done: boolean; reason: string; nextAttemptAt?: string } | null }>(
+          `/v1/students/${student.id}/call-outcome`,
+          { method: 'POST', body: JSON.stringify(payload) },
+        )
+        : localRecordCallOutcome(student.id, payload)
+      if (result.retry && !result.retry.done && result.retry.reason && outcome === 'Not Answered') {
+        setRetryNote(result.retry.reason)
+      }
+      onSaved(
+        result.retry?.done
+          ? 'Call outcome saved. Maximum retry attempts reached.'
+          : `Call outcome "${outcome}" saved and student status updated.`,
+      )
     } catch (saveError) {
-      const message = errorMessage(saveError)
-      setError(message)
-      onError(message)
+      setError(errorMessage(saveError))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <Dialog title="Record call outcome" subtitle="Retry policy, follow-up and college interest are applied atomically by the API." onClose={onClose}>
+    <Dialog
+      title="Record Call Outcome"
+      subtitle={`Student: ${studentName(student)} (${student.phone})`}
+      onClose={onClose}
+    >
       {error && <ErrorNotice message={error} />}
-      {retryText && <Notice kind="info">{retryText} Close this dialog to schedule a follow-up, or record the retry when due.</Notice>}
-      <div className="form-grid">
-        <div className="field"><label htmlFor="outcome">Outcome</label>
-          <select id="outcome" value={outcome} onChange={(event) => setOutcome(event.target.value)}>
-            {OUTCOMES.map((option) => <option key={option}>{option}</option>)}
-          </select>
+      {retryNote && <Notice kind="info">{retryNote}</Notice>}
+
+      <div className="sm-modal-stack">
+        <div className="field">
+          <label>Select Outcome:</label>
+          <div className="sm-radio-list" role="radiogroup" aria-label="Call outcome">
+            {CALL_OUTCOMES.map((option) => {
+              const selected = outcome === option.value
+              return (
+                <label key={option.value} className={`sm-radio-option ${selected ? 'selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="call-outcome"
+                    value={option.value}
+                    checked={selected}
+                    onChange={() => setOutcome(option.value)}
+                  />
+                  <span className="sm-outcome-dot" style={{ background: option.dot }} />
+                  <span>{option.label}</span>
+                </label>
+              )
+            })}
+          </div>
         </div>
-        <div className="field"><label htmlFor="outcome-followup">Follow-up in hours</label><input id="outcome-followup" type="number" min="1" max="720" value={followUpInHours} onChange={(event) => setFollowUpInHours(event.target.value)} /></div>
-        {outcome === 'Not interested' && (
-          <div className="field"><label htmlFor="outcome-reason">Rejection reason</label>
-            <select id="outcome-reason" value={rejectionReason} onChange={(event) => setRejectionReason(event.target.value)}>
-              <option value="">Infer from notes/transcript</option>
-              {REJECTION_REASONS.map((reason) => <option key={reason}>{reason}</option>)}
+
+        {outcome === 'Not Interested' && (
+          <div className="field">
+            <label htmlFor="call-rejection-reason">Rejection Reason</label>
+            <select
+              id="call-rejection-reason"
+              value={rejectionReason}
+              onChange={(event) => setRejectionReason(event.target.value)}
+            >
+              {REJECTION_REASONS.map((reason) => (
+                <option key={reason} value={reason}>{reason}</option>
+              ))}
             </select>
           </div>
         )}
-        <div className="field"><label htmlFor="outcome-college">College interest</label>
-          <select id="outcome-college" value={collegeId} onChange={(event) => setCollegeId(event.target.value)}>
-            <option value="">No preference change</option>
-            {colleges.map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}
-          </select>
+
+        {outcome !== 'Not Interested' && (
+          <div className="field">
+            <label htmlFor="call-followup-date">Follow-up Date:</label>
+            <input
+              id="call-followup-date"
+              type="date"
+              value={followUpDate}
+              onChange={(event) => setFollowUpDate(event.target.value)}
+            />
+          </div>
+        )}
+
+        <div className="field">
+          <label htmlFor="call-notes">Notes (Optional):</label>
+          <textarea
+            id="call-notes"
+            rows={3}
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="Add notes..."
+          />
         </div>
-        <div className="field full"><label htmlFor="outcome-notes">Notes</label><textarea id="outcome-notes" rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
-        <div className="field full"><label htmlFor="outcome-transcript">Transcript (optional)</label><textarea id="outcome-transcript" rows={4} value={transcript} onChange={(event) => setTranscript(event.target.value)} placeholder="Paste the conversation. Deterministic summaries only state reasons present in the text." /></div>
       </div>
+
       <div className="modal-actions">
-        <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="button button-primary" disabled={saving} onClick={() => void submit()}>{saving ? 'Saving…' : 'Save outcome'}</button>
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="sm-btn sm-btn-primary" disabled={saving} onClick={() => void submit()}>
+          {saving ? 'Saving…' : 'Save Outcome'}
+        </button>
       </div>
     </Dialog>
   )
 }
 
-function RejectForm({ studentId, onClose, onSaved, onError }: {
-  studentId: string
-  onClose: () => void
-  onSaved: () => void
-  onError: (message: string) => void
-}) {
-  const [reason, setReason] = useState(REJECTION_REASONS[0])
-  const [notes, setNotes] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function submit() {
-    setSaving(true)
-    setError(null)
-    try {
-      await apiRequest(`/v1/students/${studentId}/not-interested`, {
-        method: 'POST',
-        body: JSON.stringify({ reason, notes: notes || undefined }),
-      })
-      onSaved()
-    } catch (saveError) {
-      const message = errorMessage(saveError)
-      setError(message)
-      onError(message)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  return (
-    <Dialog title="Mark not interested" subtitle="The reason is stored for admission reporting and future campaign suppression." onClose={onClose}>
-      {error && <ErrorNotice message={error} />}
-      <div className="field"><label htmlFor="reject-reason">Reason</label>
-        <select id="reject-reason" value={reason} onChange={(event) => setReason(event.target.value)}>
-          {REJECTION_REASONS.map((option) => <option key={option}>{option}</option>)}
-        </select>
-      </div>
-      <div className="field"><label htmlFor="reject-notes">Notes</label><textarea id="reject-notes" rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
-      <div className="modal-actions">
-        <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="button button-primary" disabled={saving} onClick={() => void submit()}>{saving ? 'Saving…' : 'Confirm'}</button>
-      </div>
-    </Dialog>
-  )
-}
-
-function PreferenceForm({ studentId, colleges, onClose, onSaved, onError }: {
-  studentId: string
+function AddPreferenceModal({
+  apiMode,
+  student,
+  colleges,
+  onClose,
+  onSaved,
+}: {
+  apiMode: boolean
+  student: ApiStudent
   colleges: College[]
   onClose: () => void
   onSaved: () => void
-  onError: (message: string) => void
 }) {
-  const [collegeId, setCollegeId] = useState(colleges[0]?.id ?? '')
-  const [interestLevel, setInterestLevel] = useState('medium')
+  const existingCourse = preferredCourse(student)
+  const existingCountry = preferredCountry(student)
+  const existingCollege = preferredCollege(student)
+  const existingLanguage = preferredLanguage(student)
+
+  const courseOptions = useMemo(() => {
+    const set = new Set(COURSE_OPTIONS)
+    if (existingCourse) set.add(existingCourse)
+    return Array.from(set)
+  }, [existingCourse])
+
+  const countryOptions = useMemo(() => {
+    const set = new Set(COUNTRY_OPTIONS)
+    if (existingCountry) set.add(existingCountry)
+    return Array.from(set)
+  }, [existingCountry])
+
+  const languageOptions = useMemo(() => {
+    const set = new Set(LANGUAGE_OPTIONS)
+    if (existingLanguage) set.add(existingLanguage)
+    return Array.from(set)
+  }, [existingLanguage])
+
+  const [course, setCourse] = useState(existingCourse || 'B.Tech')
+  const [country, setCountry] = useState(existingCountry || 'USA')
+  const [preferredCity, setPreferredCity] = useState(String((student as { preferredCity?: string | null }).preferredCity ?? student.city ?? ''))
+  const [collegeValue, setCollegeValue] = useState(() => {
+    const matched = colleges.find((c) => c.name === existingCollege)
+    if (matched) return matched.id
+    return existingCollege || 'Top Universities'
+  })
+  const [language, setLanguage] = useState(existingLanguage || 'English')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function submit() {
+    setSaving(true)
+    setError(null)
+    try {
+      const matchedCollege = colleges.find((c) => c.id === collegeValue)
+      const payload = {
+        preferredCourse: course,
+        preferredCountry: country,
+        preferredCity: preferredCity.trim() || undefined,
+        preferredCollege: matchedCollege ? matchedCollege.name : collegeValue,
+        preferredLanguage: language,
+        collegeId: matchedCollege?.id,
+      }
+      if (apiMode) {
+        await apiRequest(`/v1/students/${student.id}/preferences`, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+      } else {
+        localSavePreferences(student.id, payload)
+      }
+      onSaved()
+    } catch (saveError) {
+      setError(errorMessage(saveError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      title="Add Preference"
+      subtitle={`Student: ${studentName(student)}`}
+      onClose={onClose}
+    >
+      {error && <ErrorNotice message={error} />}
+      <div className="sm-modal-stack">
+        <div className="field">
+          <label htmlFor="pref-course-select">Course Interest</label>
+          <select id="pref-course-select" value={course} onChange={(event) => setCourse(event.target.value)}>
+            {courseOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="pref-country-select">Preferred Country</label>
+          <select id="pref-country-select" value={country} onChange={(event) => setCountry(event.target.value)}>
+            {countryOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="pref-college-select">Preferred College</label>
+          <select id="pref-college-select" value={collegeValue} onChange={(event) => setCollegeValue(event.target.value)}>
+            {colleges.length > 0 && (
+              <optgroup label="Organization Colleges">
+                {colleges.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </optgroup>
+            )}
+            <optgroup label="College Tiers">
+              {GENERAL_COLLEGE_TIERS.map((tier) => <option key={tier} value={tier}>{tier}</option>)}
+              {existingCollege && !colleges.some((c) => c.name === existingCollege) && !GENERAL_COLLEGE_TIERS.includes(existingCollege) && (
+                <option value={existingCollege}>{existingCollege}</option>
+              )}
+            </optgroup>
+          </select>
+        </div>
+
+        <div className="field">
+          <label htmlFor="pref-city-input">Preferred City / Location</label>
+          <input
+            id="pref-city-input"
+            value={preferredCity}
+            onChange={(event) => setPreferredCity(event.target.value)}
+            placeholder="e.g. Hyderabad, Tirupati, Bangalore"
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="pref-language-select">Preferred Language</label>
+          <select id="pref-language-select" value={language} onChange={(event) => setLanguage(event.target.value)}>
+            {languageOptions.map((item) => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </div>
+      </div>
+
+      <div className="modal-actions">
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="sm-btn sm-btn-primary" disabled={saving} onClick={() => void submit()}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+function WhatsAppModal({
+  apiMode,
+  student,
+  consents,
+  whatsappStatus,
+  onRecordConsent,
+  onClose,
+  onSent,
+}: {
+  apiMode: boolean
+  student: ApiStudent
+  consents?: ConsentRow[]
+  whatsappStatus: WhatsAppStatus
+  onRecordConsent: () => Promise<void>
+  onClose: () => void
+  onSent: (live: boolean) => void
+}) {
+  const fullName = studentName(student)
+  const firstName = fullName.split(/\s+/)[0] || fullName
+  const course = preferredCourse(student) || 'admissions'
+  const [body, setBody] = useState(
+    `Hi ${firstName},\nThank you for your interest in Vilasat. Here are more details about ${course}...`,
+  )
+  const [sending, setSending] = useState(false)
+  const [consentBusy, setConsentBusy] = useState(false)
+  const [consentGranted, setConsentGranted] = useState(() => hasWhatsAppConsent(student, consents))
+  const [error, setError] = useState<string | null>(null)
+
+  const maxChars = 1000
+  const personalizedPreview = useMemo(
+    () => body
+      .replaceAll('{name}', firstName)
+      .replaceAll('{fullName}', fullName)
+      .replaceAll('{course}', course),
+    [body, firstName, fullName, course],
+  )
+
+  async function grantConsent() {
+    setConsentBusy(true)
+    setError(null)
+    try {
+      await onRecordConsent()
+      setConsentGranted(true)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setConsentBusy(false)
+    }
+  }
+
+  async function submit() {
+    if (!personalizedPreview.trim()) return
+    setSending(true)
+    setError(null)
+    try {
+      const result = apiMode
+        ? await apiRequest<{ messageId: string; status: string; live?: boolean }>(
+          `/v1/students/${student.id}/messages`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ body: personalizedPreview.trim() }),
+          },
+        )
+        : localSendWhatsAppMock(student.id, personalizedPreview.trim())
+      onSent(Boolean(result.live))
+    } catch (sendError) {
+      setError(errorMessage(sendError))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Dialog
+      title="WhatsApp Message"
+      subtitle={`To: ${fullName} (${student.phone})`}
+      onClose={onClose}
+    >
+      {!whatsappStatus.live && (
+        <div className="sm-wa-mode-banner">
+          <AlertTriangle size={16} />
+          <div>
+            <strong>Mock / Demo Interface</strong>
+            <span>
+              WhatsApp Cloud API is not configured (provider: <code>{whatsappStatus.provider}</code>).
+              Messages are saved to communication history as mock records and are <strong>not delivered</strong> to the student&apos;s phone.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {!consentGranted && (
+        <div className="sm-wa-consent-warn">
+          <div>
+            <strong>WhatsApp consent missing</strong>
+            <span>Backend policy blocks messages until WhatsApp opt-in is recorded.</span>
+          </div>
+          <button
+            type="button"
+            className="sm-btn sm-btn-outline sm-btn-sm"
+            disabled={consentBusy}
+            onClick={() => void grantConsent()}
+          >
+            {consentBusy ? 'Recording…' : 'Record Opt-in'}
+          </button>
+        </div>
+      )}
+
+      {error && <ErrorNotice message={error} />}
+
+      <div className="sm-modal-stack">
+        <div className="field">
+          <div className="sm-wa-label-row">
+            <label htmlFor="wa-message-input">Message</label>
+            <div className="sm-wa-chips">
+              <button
+                type="button"
+                className="sm-chip-btn"
+                onClick={() => setBody((prev) => `${prev}${prev.endsWith(' ') || prev.length === 0 ? '' : ' '}{name}`.slice(0, maxChars))}
+              >
+                + Name
+              </button>
+              <button
+                type="button"
+                className="sm-chip-btn"
+                onClick={() => setBody((prev) => `${prev}${prev.endsWith(' ') || prev.length === 0 ? '' : ' '}{course}`.slice(0, maxChars))}
+              >
+                + Course
+              </button>
+            </div>
+          </div>
+          <textarea
+            id="wa-message-input"
+            rows={4}
+            maxLength={maxChars}
+            value={body}
+            onChange={(event) => setBody(event.target.value)}
+            placeholder={`Hi ${firstName},\nType your message...`}
+          />
+          <div className="sm-char-counter">{body.length}/{maxChars}</div>
+        </div>
+
+        <div className="sm-wa-preview-section">
+          <span className="sm-wa-preview-label">Preview:</span>
+          <div className="sm-wa-bubble">
+            {personalizedPreview.trim() ? personalizedPreview : <span className="muted">Your personalized message preview will appear here…</span>}
+            <div className="sm-wa-bubble-meta">
+              <span>{whatsappStatus.live ? 'Queued for live delivery' : 'Mock preview · not delivered'}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="modal-actions">
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button
+          type="button"
+          className="sm-btn sm-btn-primary"
+          disabled={sending || !personalizedPreview.trim()}
+          onClick={() => void submit()}
+        >
+          <Send size={14} />
+          {sending
+            ? 'Recording…'
+            : whatsappStatus.live
+              ? 'Send Message'
+              : 'Send (Mock)'}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+function AssignCounsellorModal({
+  student,
+  counsellors,
+  onClose,
+  onAssign,
+}: {
+  student: ApiStudent
+  counsellors: Counsellor[]
+  onClose: () => void
+  onAssign: (counsellorId: string, reason: string) => Promise<void>
+}) {
+  const [counsellorId, setCounsellorId] = useState(assignedId(student) ?? counsellors[0]?.id ?? '')
+  const [reason, setReason] = useState('Assigned from Students Management')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function submit() {
+    if (!counsellorId) return
+    setSaving(true)
+    setError(null)
+    try {
+      await onAssign(counsellorId, reason.trim() || 'Assigned from Students Management')
+    } catch (err) {
+      setError(errorMessage(err))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog
+      title="Assign Counsellor"
+      subtitle={`Assign ${studentName(student)} to an active counsellor`}
+      onClose={onClose}
+    >
+      {error && <ErrorNotice message={error} />}
+      <div className="sm-modal-stack">
+        <div className="field">
+          <label htmlFor="modal-assign-counsellor">Counsellor</label>
+          <select
+            id="modal-assign-counsellor"
+            value={counsellorId}
+            onChange={(event) => setCounsellorId(event.target.value)}
+          >
+            {counsellors.length === 0 && <option value="">No active counsellors found</option>}
+            {counsellors.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.fullName} ({c.activeLeads} active leads)
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="modal-assign-reason">Assignment Note</label>
+          <input
+            id="modal-assign-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </div>
+      </div>
+      <div className="modal-actions">
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button
+          type="button"
+          className="sm-btn sm-btn-primary"
+          disabled={saving || !counsellorId}
+          onClick={() => void submit()}
+        >
+          {saving ? 'Assigning…' : 'Assign Counsellor'}
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+function RejectStudentModal({
+  apiMode,
+  student,
+  onClose,
+  onRejected,
+}: {
+  apiMode: boolean
+  student: ApiStudent
+  onClose: () => void
+  onRejected: () => void
+}) {
+  const [reason, setReason] = useState<string>(REJECTION_REASONS[0])
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -703,84 +2329,161 @@ function PreferenceForm({ studentId, colleges, onClose, onSaved, onError }: {
     setSaving(true)
     setError(null)
     try {
-      await apiRequest(`/v1/students/${studentId}/college-preferences`, {
-        method: 'POST',
-        body: JSON.stringify({ collegeId, interestLevel, notes: notes || undefined }),
-      })
-      onSaved()
-    } catch (saveError) {
-      const message = errorMessage(saveError)
-      setError(message)
-      onError(message)
+      if (apiMode) {
+        await apiRequest(`/v1/students/${student.id}/not-interested`, {
+          method: 'POST',
+          body: JSON.stringify({ reason, notes: notes.trim() || undefined }),
+        })
+      } else {
+        localRejectStudent(student.id, reason, notes.trim() || undefined)
+      }
+      onRejected()
+    } catch (err) {
+      setError(errorMessage(err))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <Dialog title="Add college preference" subtitle="Active campaigns for this college are associated automatically." onClose={onClose}>
+    <Dialog
+      title="Reject Student"
+      subtitle={`Confirm marking ${studentName(student)} as Not Interested`}
+      onClose={onClose}
+    >
+      <div className="sm-danger-banner">
+        <AlertTriangle size={16} />
+        <span>
+          This marks <strong>{studentName(student)}</strong> as <strong>Not Interested</strong>, clears pending retry schedules, and records the rejection reason in history.
+        </span>
+      </div>
       {error && <ErrorNotice message={error} />}
-      <div className="field"><label htmlFor="pref-college">College</label>
-        <select id="pref-college" value={collegeId} onChange={(event) => setCollegeId(event.target.value)}>
-          {colleges.map((college) => <option key={college.id} value={college.id}>{college.name}</option>)}
-        </select>
+      <div className="sm-modal-stack">
+        <div className="field">
+          <label htmlFor="reject-reason-select">Rejection Reason</label>
+          <select id="reject-reason-select" value={reason} onChange={(event) => setReason(event.target.value)}>
+            {REJECTION_REASONS.map((option) => <option key={option} value={option}>{option}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="reject-notes-input">Notes (Optional)</label>
+          <textarea
+            id="reject-notes-input"
+            rows={3}
+            value={notes}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="Record context for admission reporting..."
+          />
+        </div>
       </div>
-      <div className="field"><label htmlFor="pref-interest">Interest level</label>
-        <select id="pref-interest" value={interestLevel} onChange={(event) => setInterestLevel(event.target.value)}>
-          <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
-        </select>
-      </div>
-      <div className="field"><label htmlFor="pref-notes">Notes</label><textarea id="pref-notes" rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
       <div className="modal-actions">
-        <button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-        <button type="button" className="button button-primary" disabled={saving || !collegeId} onClick={() => void submit()}>{saving ? 'Saving…' : 'Save preference'}</button>
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button type="button" className="sm-btn sm-btn-danger" disabled={saving} onClick={() => void submit()}>
+          {saving ? 'Confirming…' : 'Confirm Reject Student'}
+        </button>
       </div>
     </Dialog>
   )
 }
 
-function FollowUpForm({ studentId, onCreated, onError }: {
-  studentId: string
-  onCreated: () => void
-  onError: (message: string) => void
+function ResetDataModal({
+  apiMode,
+  totalStudents,
+  onClose,
+  onReset,
+}: {
+  apiMode: boolean
+  totalStudents: number
+  onClose: () => void
+  onReset: (archivedCount: number) => void
 }) {
-  const [dueAt, setDueAt] = useState(() => new Date(Date.now() + 86_400_000).toISOString().slice(0, 16))
-  const [notes, setNotes] = useState('')
+  const [acknowledged, setAcknowledged] = useState(false)
+  const [confirmText, setConfirmText] = useState('')
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const canConfirm = acknowledged && confirmText.trim() === 'RESET'
 
   async function submit() {
+    if (!canConfirm) return
     setSaving(true)
+    setError(null)
     try {
-      await apiRequest(`/v1/students/${studentId}/follow-ups`, {
-        method: 'POST',
-        body: JSON.stringify({ kind: 'call', dueAt: new Date(dueAt).toISOString(), notes: notes || undefined }),
-      })
-      setNotes('')
-      onCreated()
-    } catch (saveError) {
-      onError(errorMessage(saveError))
+      const result = apiMode
+        ? await apiRequest<{ reset: boolean; archivedCount: number }>('/v1/students/reset', {
+          method: 'POST',
+          body: JSON.stringify({ confirm: 'RESET' }),
+        })
+        : localResetStudents()
+      onReset(result.archivedCount)
+    } catch (err) {
+      setError(errorMessage(err))
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <div className="inline-form">
-      <input type="datetime-local" aria-label="Follow-up due" value={dueAt} onChange={(event) => setDueAt(event.target.value)} />
-      <input aria-label="Follow-up note" placeholder="Note (optional)" value={notes} onChange={(event) => setNotes(event.target.value)} />
-      <button type="button" className="button button-secondary button-small" disabled={saving || !dueAt} onClick={() => void submit()}><UserRoundPlus size={14} />Schedule</button>
-    </div>
-  )
-}
+    <Dialog
+      title={apiMode ? 'Reset Student Data' : 'Reset Mock Data'}
+      subtitle={
+        apiMode
+          ? 'Explicit confirmation is required before resetting organization student records.'
+          : 'Restore the original sample student records in browser storage.'
+      }
+      onClose={onClose}
+    >
+      <div className="sm-danger-banner">
+        <AlertTriangle size={18} />
+        <div>
+          <strong>{apiMode ? 'Destructive workspace action' : 'Reset local mock data'}</strong>
+          <p style={{ margin: '4px 0 0' }}>
+            {apiMode
+              ? <>This will archive all <strong>{totalStudents}</strong> active student record{totalStudents === 1 ? '' : 's'} in your organization and cancel pending follow-up tasks. Audit logs are preserved.</>
+              : <>This will replace your current <strong>{totalStudents}</strong> local student record{totalStudents === 1 ? '' : 's'} and restore the initial mock students.</>}
+          </p>
+        </div>
+      </div>
 
-function WhatsAppForm({ onSend }: { onSend: (body: string) => Promise<void> }) {
-  const [body, setBody] = useState('')
-  const [sending, setSending] = useState(false)
+      {error && <ErrorNotice message={error} />}
 
-  return (
-    <div className="inline-form">
-      <input aria-label="WhatsApp message" placeholder="Message body" value={body} onChange={(event) => setBody(event.target.value)} />
-      <button type="button" className="button button-secondary button-small" disabled={sending || !body.trim()} onClick={() => { setSending(true); void onSend(body).finally(() => { setSending(false); setBody('') }) }}><MessageSquareText size={14} />Queue</button>
-    </div>
+      <div className="sm-modal-stack">
+        <label className="check-field">
+          <input
+            type="checkbox"
+            checked={acknowledged}
+            onChange={(event) => setAcknowledged(event.target.checked)}
+          />
+          <span>
+            {apiMode
+              ? 'I understand that all active student records will be archived from the Students Management dashboard.'
+              : 'I understand that my local changes will be replaced with the original mock student data.'}
+          </span>
+        </label>
+
+        <div className="field">
+          <label htmlFor="reset-confirm-input">Type <code>RESET</code> to confirm</label>
+          <input
+            id="reset-confirm-input"
+            value={confirmText}
+            onChange={(event) => setConfirmText(event.target.value)}
+            placeholder="RESET"
+            autoComplete="off"
+          />
+        </div>
+      </div>
+
+      <div className="modal-actions">
+        <button type="button" className="sm-btn sm-btn-outline" onClick={onClose}>Cancel</button>
+        <button
+          type="button"
+          className="sm-btn sm-btn-danger"
+          disabled={saving || !canConfirm}
+          onClick={() => void submit()}
+        >
+          <RotateCcw size={14} /> {saving ? 'Resetting…' : apiMode ? 'Reset Student Data' : 'Reset Mock Data'}
+        </button>
+      </div>
+    </Dialog>
   )
 }

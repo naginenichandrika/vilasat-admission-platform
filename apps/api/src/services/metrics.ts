@@ -101,15 +101,21 @@ export async function getOrganizationMetrics(
     values,
   )
 
-  const filterAdmission = counsellorId ? 'AND s.assigned_counselor_id = $4' : ''
+  const filterAdmission = counsellorId
+    ? 'AND s.assigned_counselor_id = $2'
+    : ''
+
+  const admissionValues = counsellorId
+    ? [organizationId, counsellorId]
+    : [organizationId]
+
   const admissions = await pool.query<{ counsellorId: string | null; admissions: string }>(
     `SELECT s.assigned_counselor_id AS "counsellorId", count(*)::text AS admissions
        FROM students s
       WHERE s.organization_id = $1 AND s.status = 'Admitted' AND s.deleted_at IS NULL ${filterAdmission}
       GROUP BY s.assigned_counselor_id`,
-    values,
+    admissionValues,
   )
-
   const team = await pool.query<{ id: string; name: string; email: string; active: boolean }>(
     `SELECT id, full_name AS name, email, active
        FROM users

@@ -2,9 +2,18 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { CalendarClock, RefreshCw } from 'lucide-react'
 import { apiRequest } from '../apiClient'
 import {
-  ApiRequired, ErrorNotice, Loading, Notice, PageHeader, Badge,
+  Badge, ErrorNotice, Loading, Notice, PageHeader,
   errorMessage, formatDate, isoDateToday,
 } from './common'
+import {
+  localAddScheduleException,
+  localGetAccessState,
+  localGetScheduleSettings,
+  localListScheduleExceptions,
+  localListTeamSchedules,
+  localSaveScheduleSettings,
+  localSaveTeamSchedule,
+} from './scheduleLocalStore'
 
 interface OrganizationSettings {
   organizationId: string
@@ -79,10 +88,15 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
   const [exceptionsFor, setExceptionsFor] = useState<TeamSchedule | null>(null)
 
   const load = useCallback(async () => {
-    if (!apiMode) return
     setLoading(true)
     setError(null)
     try {
+      if (!apiMode) {
+        setSettings(localGetScheduleSettings())
+        setTeam(canManage ? localListTeamSchedules() : [])
+        setAccess(localGetAccessState())
+        return
+      }
       const [settingsResult, teamResult, accessResult] = await Promise.all([
         apiRequest<{ settings: OrganizationSettings | null }>('/v1/settings'),
         canManage ? apiRequest<{ schedules: TeamSchedule[] }>('/v1/team/schedules') : Promise.resolve({ schedules: [] }),
@@ -107,6 +121,12 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
 
   async function saveSettings(next: Partial<OrganizationSettings>) {
     try {
+      if (!apiMode) {
+        localSaveScheduleSettings(next)
+        await load()
+        toast('Organization settings saved to local demo storage.')
+        return
+      }
       await apiRequest('/v1/settings', { method: 'PATCH', body: JSON.stringify(next) })
       await load()
       toast('Organization settings saved. Changes apply to API checks immediately.')
@@ -114,8 +134,6 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
       setError(errorMessage(saveError))
     }
   }
-
-  if (!apiMode) return <><PageHeader eyebrow="Access control" title="Working hours" description="Schedules, exceptions and outside-hours policy." /><ApiRequired /></>
 
   return (
     <>
@@ -174,8 +192,8 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
         </section>
       )}
 
-      {editing && <ScheduleForm member={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); toast('Counsellor schedule saved.') }} onError={setError} />}
-      {exceptionsFor && <ExceptionsPanel member={exceptionsFor} onClose={() => setExceptionsFor(null)} onError={setError} />}
+      {editing && <ScheduleForm apiMode={apiMode} member={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void load(); toast('Counsellor schedule saved.') }} onError={setError} />}
+      {exceptionsFor && <ExceptionsPanel apiMode={apiMode} member={exceptionsFor} onClose={() => setExceptionsFor(null)} onError={setError} />}
     </>
   )
 }
@@ -290,7 +308,8 @@ function SettingsForm({ settings, onSave }: { settings: OrganizationSettings; on
   )
 }
 
-function ScheduleForm({ member, onClose, onSaved, onError }: {
+function ScheduleForm({ apiMode, member, onClose, onSaved, onError }: {
+  apiMode: boolean
   member: TeamSchedule
   onClose: () => void
   onSaved: () => void
@@ -314,13 +333,19 @@ function ScheduleForm({ member, onClose, onSaved, onError }: {
     setSaving(true)
     setError(null)
     try {
+      const payload = {
+        timezone, workingDays: days, startTime, endTime,
+        breakStart: breakStart || null, breakEnd: breakEnd || null,
+        effectiveFrom,
+      }
+      if (!apiMode) {
+        localSaveTeamSchedule(member.userId, payload)
+        onSaved()
+        return
+      }
       await apiRequest(`/v1/team/${member.userId}/schedule`, {
         method: 'PUT',
-        body: JSON.stringify({
-          timezone, workingDays: days, startTime, endTime,
-          breakStart: breakStart || null, breakEnd: breakEnd || null,
-          effectiveFrom,
-        }),
+        body: JSON.stringify(payload),
       })
       onSaved()
     } catch (saveError) {
@@ -361,7 +386,8 @@ function ScheduleForm({ member, onClose, onSaved, onError }: {
   )
 }
 
-function ExceptionsPanel({ member, onClose, onError }: {
+function ExceptionsPanel({ apiMode, member, onClose, onError }: {
+  apiMode: boolean
   member: TeamSchedule
   onClose: () => void
   onError: (message: string) => void
@@ -377,6 +403,10 @@ function ExceptionsPanel({ member, onClose, onError }: {
   const load = useCallback(async () => {
     setLoading(true)
     try {
+      if (!apiMode) {
+        setExceptions(localListScheduleExceptions(member.userId))
+        return
+      }
       const result = await apiRequest<{ exceptions: ScheduleException[] }>(`/v1/team/${member.userId}/schedule-exceptions`)
       setExceptions(result.exceptions)
     } catch (loadError) {
@@ -384,20 +414,26 @@ function ExceptionsPanel({ member, onClose, onError }: {
     } finally {
       setLoading(false)
     }
-  }, [member.userId, onError])
+  }, [apiMode, member.userId, onError])
 
   useEffect(() => { void load() }, [load])
 
   async function add() {
     try {
+      const payload = {
+        exceptionDate: date, kind,
+        startTime: kind === 'custom_hours' ? startTime : undefined,
+        endTime: kind === 'custom_hours' ? endTime : undefined,
+        note: note || undefined,
+      }
+      if (!apiMode) {
+        localAddScheduleException(member.userId, payload)
+        await load()
+        return
+      }
       await apiRequest(`/v1/team/${member.userId}/schedule-exceptions`, {
         method: 'POST',
-        body: JSON.stringify({
-          exceptionDate: date, kind,
-          startTime: kind === 'custom_hours' ? startTime : undefined,
-          endTime: kind === 'custom_hours' ? endTime : undefined,
-          note: note || undefined,
-        }),
+        body: JSON.stringify(payload),
       })
       await load()
     } catch (saveError) {

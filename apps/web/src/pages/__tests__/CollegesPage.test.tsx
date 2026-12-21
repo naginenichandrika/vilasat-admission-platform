@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { CollegesPage } from '../CollegesPage'
@@ -181,6 +183,76 @@ describe('CollegesPage Regression Suite', () => {
       expect(courseCall).toBeTruthy()
       const parsed = JSON.parse(String(courseCall![1]?.body))
       expect(parsed.tuitionFeePaise).toBe(15000000)
+    })
+  })
+
+  it('layers Edit and Delete college modals above the open College Details drawer and preserves drawer state on cancel', async () => {
+    const css = fs.readFileSync(path.resolve(__dirname, '../../style.css'), 'utf8')
+    const modalMatch = css.match(/\.modal-backdrop\s*\{[^}]*z-index:\s*(\d+)/)
+    const drawerMatch = css.match(/\.cm-drawer-backdrop\s*\{[^}]*z-index:\s*(\d+)/)
+    expect(Number(modalMatch?.[1])).toBeGreaterThan(Number(drawerMatch?.[1]))
+
+    render(<CollegesPage apiMode={false} canManage={true} />)
+    await screen.findByText('Vilasat Institute of Technology')
+
+    // Add a disposable college so deletion does not alter seeded records
+    fireEvent.click(screen.getByRole('button', { name: /add college/i }))
+    const addDialog = await screen.findByRole('dialog', { name: /add college/i })
+    fireEvent.change(within(addDialog).getByLabelText(/college name \*/i), { target: { value: 'Layer Test College' } })
+    fireEvent.change(within(addDialog).getByLabelText(/short name/i), { target: { value: 'LTC' } })
+    fireEvent.click(within(addDialog).getByRole('button', { name: /save college/i }))
+
+    expect(await screen.findByText('Layer Test College')).toBeInTheDocument()
+
+    // Open College Details drawer
+    const row = screen.getByText('Layer Test College').closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: /view|details|ltc/i }))
+    const drawer = await screen.findByRole('dialog', { name: /college details - layer test college/i })
+
+    // Open Edit College from inside the drawer; Edit modal must mount in .modal-backdrop after .cm-drawer-backdrop
+    fireEvent.click(within(drawer).getByRole('button', { name: /edit college/i }))
+    const editDialog = await screen.findByRole('dialog', { name: /edit college/i })
+    const modalBackdrop = editDialog.closest('.modal-backdrop')!
+    const drawerBackdrop = drawer.closest('.cm-drawer-backdrop')!
+    expect(Boolean(drawerBackdrop.compareDocumentPosition(modalBackdrop) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+    // Pressing Escape closes the Edit modal while keeping the College Details drawer open
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /edit college/i })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole('dialog', { name: /college details - layer test college/i })).toBeInTheDocument()
+
+    // Save an edit through the Edit modal opened from inside the drawer
+    fireEvent.click(within(drawer).getByRole('button', { name: /edit college/i }))
+    const reopenedEdit = await screen.findByRole('dialog', { name: /edit college/i })
+    fireEvent.change(within(reopenedEdit).getByLabelText(/short name/i), { target: { value: 'LTC2' } })
+    fireEvent.click(within(reopenedEdit).getByRole('button', { name: /save changes/i }))
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /edit college/i })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole('dialog', { name: /college details - layer test college/i })).toBeInTheDocument()
+
+    // Open Delete College from inside the drawer -> Cancel preserves drawer
+    fireEvent.click(within(drawer).getByRole('button', { name: /delete college/i }))
+    const deleteDialog = await screen.findByRole('dialog', { name: /delete college/i })
+    expect(
+      Boolean(drawerBackdrop.compareDocumentPosition(deleteDialog.closest('.modal-backdrop')!) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true)
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /delete college/i })).not.toBeInTheDocument()
+    })
+    expect(screen.getByRole('dialog', { name: /college details - layer test college/i })).toBeInTheDocument()
+
+    // Open Delete College again and confirm deletion -> removes college and closes drawer
+    fireEvent.click(within(drawer).getByRole('button', { name: /delete college/i }))
+    const confirmDeleteDialog = await screen.findByRole('dialog', { name: /delete college/i })
+    fireEvent.click(within(confirmDeleteDialog).getByRole('button', { name: /delete college/i }))
+    await waitFor(() => {
+      expect(screen.queryByText('Layer Test College')).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: /college details - layer test college/i })).not.toBeInTheDocument()
     })
   })
 })

@@ -481,4 +481,85 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/counsellor assignment service failed/i)
     expect(screen.queryByText(/counsellor assigned successfully/i)).not.toBeInTheDocument()
   })
+
+  it('keeps College Preferences bar controls aligned and preserves Add College validation, priority, and note handling', async () => {
+    localResetStudents()
+    const sample = localListStudents({ q: '', status: 'all', limit: 20, offset: 0 }).students[0]
+
+    render(<StudentsPage apiMode={false} canManage={true} />)
+    await screen.findByText(sample.fullName)
+
+    fireEvent.click(screen.getByLabelText(new RegExp(`actions for ${sample.fullName}`, 'i')))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /full profile/i }))
+
+    const profileView = await screen.findByTestId('student-profile-view')
+    fireEvent.click(within(profileView).getByRole('tab', { name: /college preferences/i }))
+
+    const panel = await within(profileView).findByTestId('colleges-tab-panel')
+    const bar = panel.querySelector('.sp-add-college-bar') as HTMLElement
+    expect(bar).toBeTruthy()
+
+    const collegeSelect = within(bar).getByLabelText(/college from catalogue/i) as HTMLSelectElement
+    const prioritySelect = within(bar).getByLabelText(/preference priority/i) as HTMLSelectElement
+    const noteInput = within(bar).getByLabelText(/note \(optional\)/i) as HTMLInputElement
+    const addBtn = within(bar).getByRole('button', { name: /add college/i })
+
+    // Submitting without choosing a college shows validation error
+    fireEvent.click(addBtn)
+    expect(await within(panel).findByRole('alert')).toBeInTheDocument()
+
+    // Select an unadded college option, set priority 2 & note, and click Add College
+    const availableOpt = Array.from(collegeSelect.options).find((o) => o.value && !o.text.includes('[Added]'))
+    expect(availableOpt).toBeTruthy()
+    fireEvent.change(collegeSelect, { target: { value: availableOpt!.value } })
+    fireEvent.change(prioritySelect, { target: { value: '2' } })
+    fireEvent.change(noteInput, { target: { value: 'Hostel required' } })
+    fireEvent.click(addBtn)
+
+    expect(await within(panel).findByTestId(`college-pref-row-${availableOpt!.value}`)).toBeInTheDocument()
+    expect(within(panel).getByText(/hostel required/i)).toBeInTheDocument()
+  })
+
+  it('requires Full Name (rejects empty and whitespace-only values), preserves draft edits, and saves when fixed', async () => {
+    localResetStudents()
+    const sample = localListStudents({ q: '', status: 'all', limit: 20, offset: 0 }).students[0]
+    const originalName = sample.fullName
+
+    render(<StudentsPage apiMode={false} canManage={true} />)
+    await screen.findByText(originalName)
+
+    fireEvent.click(screen.getByLabelText(new RegExp(`actions for ${originalName}`, 'i')))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /full profile/i }))
+
+    const profileView = await screen.findByTestId('student-profile-view')
+    fireEvent.click(within(profileView).getAllByRole('button', { name: /edit profile/i })[0])
+
+    const nameInput = (await screen.findByLabelText(/full name \*/i)) as HTMLInputElement
+    const cityInput = screen.getByLabelText(/^city$/i) as HTMLInputElement
+
+    // Modify City and clear Full Name completely
+    fireEvent.change(cityInput, { target: { value: 'Visakhapatnam' } })
+    fireEvent.change(nameInput, { target: { value: '' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText(/full name is required\./i)).toBeInTheDocument()
+    expect(screen.queryByText(/student profile changes saved successfully/i)).not.toBeInTheDocument()
+    expect(nameInput.value).toBe('')
+    expect(cityInput.value).toBe('Visakhapatnam')
+
+    // Try saving with spaces only -> still blocked
+    fireEvent.change(nameInput, { target: { value: '   ' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+    expect(await screen.findByText(/full name is required\./i)).toBeInTheDocument()
+    expect(screen.queryByText(/student profile changes saved successfully/i)).not.toBeInTheDocument()
+    expect(cityInput.value).toBe('Visakhapatnam')
+
+    // Enter valid name -> saves cleanly with updated name and preserved City
+    fireEvent.change(nameInput, { target: { value: 'Aarav Validated' } })
+    fireEvent.click(screen.getAllByRole('button', { name: /save changes/i })[0])
+
+    expect(await screen.findByText(/student profile changes saved successfully/i)).toBeInTheDocument()
+    expect(within(profileView).getByRole('heading', { name: 'Aarav Validated' })).toBeInTheDocument()
+    expect(within(profileView).getByText('Visakhapatnam')).toBeInTheDocument()
+  })
 })

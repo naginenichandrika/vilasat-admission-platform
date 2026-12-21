@@ -39,4 +39,41 @@ describe('Cross-Dashboard Navigation Regression Suite', () => {
 
     expect(consoleErrorSpy).not.toHaveBeenCalled()
   })
+
+  it('signs out of Demo Owner cleanly, keeps #/login accessible across refresh, and switches to Counsellor role', async () => {
+    window.location.hash = '#/overview'
+    const { unmount } = render(<App />)
+
+    // 1. Sign in as Ananya Sharma (Organization Owner)
+    fireEvent.click(await screen.findByRole('button', { name: /admin ananya/i }))
+    expect(await screen.findByText(/welcome, ananya sharma/i)).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toContain('Admin')
+
+    // 2. Sign out of local demo
+    fireEvent.click(screen.getByRole('button', { name: /ananya sharma/i }))
+    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toBeNull()
+    expect(window.location.hash).toBe('#/login')
+
+    // 3. Navigating to #/login stays on Login page without bouncing to #/overview
+    window.location.hash = '#/login'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    expect(screen.getByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/login')
+
+    // 4. Refreshing after sign-out does not restore the previous owner session
+    unmount()
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(screen.queryByText(/welcome, ananya sharma/i)).not.toBeInTheDocument()
+
+    // 5. Switch to Counsellor role (Priya Nair)
+    fireEvent.click(screen.getByRole('button', { name: /counsellor priya/i }))
+    expect(await screen.findByRole('heading', { name: /welcome, priya nair/i })).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toContain('Counselor')
+    expect(screen.queryByRole('button', { name: /^colleges$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^integrations$/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^students$/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^performance$/i })).toBeInTheDocument()
+  })
 })

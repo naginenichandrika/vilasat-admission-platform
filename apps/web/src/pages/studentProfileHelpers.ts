@@ -324,7 +324,9 @@ export function validatePersonalContact(input: {
   website: string
 }): Record<string, string> {
   const errors: Record<string, string> = {}
-  if (input.fullName.trim().length < 2) errors.fullName = 'Full Name is required (at least 2 characters).'
+  const trimmedName = input.fullName.trim()
+  if (trimmedName.length === 0) errors.fullName = 'Full Name is required.'
+  else if (trimmedName.length < 2) errors.fullName = 'Full Name is required (at least 2 characters).'
   if (input.phone.replace(/\D/g, '').length < 10) errors.phone = 'Enter a valid phone number with at least 10 digits.'
   const email = input.email.trim()
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {

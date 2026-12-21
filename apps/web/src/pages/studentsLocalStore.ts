@@ -1021,6 +1021,15 @@ export function localUpdateStudentProfile(
   },
 ) {
   const { all } = scopedActiveStudents()
+  if (input.fullName !== undefined) {
+    const trimmedName = input.fullName.trim()
+    if (trimmedName.length === 0) {
+      throw new Error('Full Name is required.')
+    }
+    if (trimmedName.length < 2) {
+      throw new Error('Full Name is required (at least 2 characters).')
+    }
+  }
   if (input.phone !== undefined) {
     const norm = normalizePhone(input.phone)
     if (norm.length < 10) {

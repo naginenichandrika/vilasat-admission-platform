@@ -126,7 +126,7 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
     })
 
     render(<StudentsPage apiMode={true} canManage={true} />)
-    expect(await screen.findByText('No students found')).toBeInTheDocument()
+    expect(await screen.findByText('No matching students found')).toBeInTheDocument()
   })
 
   it('shows API error with Retry, recovers on retry, and does not emit false success toast on failed refresh', async () => {
@@ -161,7 +161,7 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
     expect(screen.queryByText(/student records and summary counts refreshed/i)).not.toBeInTheDocument()
 
     failStudents = false
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await waitFor(() => {
       expect(screen.queryByText('Students API timeout')).not.toBeInTheDocument()
     })
@@ -196,7 +196,7 @@ describe('F01–F04 & F06: StudentsPage API & UI state flows', () => {
     expect(await screen.findByText(/could not load colleges/i)).toBeInTheDocument()
 
     failMeta = false
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await waitFor(() => {
       expect(screen.queryByText(/could not load colleges/i)).not.toBeInTheDocument()
     })
@@ -268,8 +268,8 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('tab', { name: /^notes$/i }))
-    fireEvent.click(screen.getByRole('button', { name: /^add$/i }))
+    fireEvent.click(screen.getByRole('tab', { name: /^notes/i }))
+    fireEvent.click(screen.getByRole('button', { name: /save note/i }))
     expect(screen.getByRole('alert')).toHaveTextContent(/enter a note before saving/i)
   })
 })

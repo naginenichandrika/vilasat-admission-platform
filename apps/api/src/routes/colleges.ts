@@ -60,7 +60,7 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
     const result = await pool.query(
       `SELECT c.id, c.name, c.short_name AS "shortName", c.logo_url AS "logoUrl",
               c.website, c.city, c.state, c.status, c.created_at AS "createdAt",
-              count(co.c.id)::int AS "courseCount"
+              count(co.id)::int AS "courseCount"
          FROM colleges c
          LEFT JOIN college_courses co ON co.college_id = c.id AND co.status = 'active'
         WHERE c.organization_id = $1

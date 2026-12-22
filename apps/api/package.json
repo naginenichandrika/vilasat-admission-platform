@@ -14,6 +14,8 @@
     "migrate:prod": "node dist/migrate.js",
     "create:platform-admin": "tsx src/createPlatformAdmin.ts",
     "create:platform-admin:prod": "node dist/createPlatformAdmin.js",
+    "fixtures:seed": "tsx src/qa/seedQaFixtures.ts",
+    "fixtures:verify": "tsx src/qa/verifyQaFixtures.ts",
     "test": "node --import tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {

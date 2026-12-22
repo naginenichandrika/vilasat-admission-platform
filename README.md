@@ -69,6 +69,7 @@ npm run build
 | `docs/INTEGRATION_GUIDE.md` | WhatsApp, telephony, speech, Meta and storage |
 | `docs/ENVIRONMENT_SETUP.md` | Local setup and troubleshooting |
 | `docs/TESTING_GUIDE.md` | Tests and manual smoke checklist |
+| `docs/QA_FIXTURES.md` | Local QA fixtures, roles and tenant-isolation checks |
 | `docs/DEPLOYMENT_GUIDE.md` | Production deployment and rollback |
 | `docs/PROJECT_AUDIT.md` | Pre-upgrade audit and risks |
 | `docs/IMPLEMENTATION_ROADMAP.md` | Delivered phases and remaining work |

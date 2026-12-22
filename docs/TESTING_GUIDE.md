@@ -11,10 +11,11 @@
 | Provider adapters (mock + error paths) | Unit | `npm test` (api) | ✅ passing |
 | API TypeScript build | Compile | `npm run build` (api) | ✅ passing |
 | Web TypeScript + Vite build | Compile | `npm run build` (web) | ✅ passing |
-| DB-backed integration tests | Integration | — | ⛔ not automated in this environment |
-| Frontend component tests | Component | — | ⛔ no runner configured |
+| DB-backed integration tests | Integration | `npm run fixtures:verify` (api) | ✅ local fixture suite (42 checks) |
+| Frontend unit/component tests | Component | `npm test` (web) | ✅ passing (22 tests) |
 
-**Last verified result:** 28 tests pass; both builds succeed.
+**Last verified result:** 41 API tests + 22 web tests pass; both builds succeed.
+See `docs/QA_FIXTURES.md` and `docs/FRONTEND_VERIFICATION_2026-12-22.md`.
 
 ---
 
@@ -147,10 +148,12 @@ Because `App.tsx` was edited, verify in both demo and API mode:
 
 ## 7. Known gaps
 
-- No automated database integration suite (blocked by no Docker here).
-- No frontend unit/component/E2E tests.
+- No automated database integration suite in CI yet; local authenticated checks
+  run through `docs/QA_FIXTURES.md`.
+- No browser E2E suite; web tests cover the error boundary, lazy navigation,
+  role gating, local demo sign-out, API helpers and demo storage.
 - No load test of the scheduler/advisory lock across replicas.
 - No penetration test of the new routes yet.
 
-Recommended next: add Vitest + Testing Library for the new pages, and a
-`supertest`/`light-my-request` API suite against a disposable Postgres database.
+Recommended next: add an authenticated fixtures job to CI and a browser E2E
+suite for the main admission workflows.

@@ -70,6 +70,7 @@ npm run build
 | `docs/ENVIRONMENT_SETUP.md` | Local setup and troubleshooting |
 | `docs/TESTING_GUIDE.md` | Tests and manual smoke checklist |
 | `docs/QA_FIXTURES.md` | Local QA fixtures, roles and tenant-isolation checks |
+| `docs/FRONTEND_VERIFICATION_2026-12-22.md` | Frontend bundle, error-boundary and browser verification |
 | `docs/DEPLOYMENT_GUIDE.md` | Production deployment and rollback |
 | `docs/PROJECT_AUDIT.md` | Pre-upgrade audit and risks |
 | `docs/IMPLEMENTATION_ROADMAP.md` | Delivered phases and remaining work |

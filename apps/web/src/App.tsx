@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import {
   Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, CalendarPlus, CheckCircle2, Clock3, CreditCard,
   Building2, Download, Eye, EyeOff, FileText, GraduationCap, Handshake, LayoutDashboard, LockKeyhole, LogOut, Megaphone,
@@ -6,13 +6,18 @@ import {
   Sparkles, Upload, UserRoundPlus, UsersRound, Volume2, X, type LucideIcon,
 } from 'lucide-react'
 import { API_MODE, IS_MOCK_QUERY, apiRequest } from './apiClient'
-import { CampaignsPage, CampaignFormModal } from './pages/CampaignsPage'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { initialCampaigns, normalizeCampaign, type Campaign } from './pages/campaignsModel'
-import { CollegesPage } from './pages/CollegesPage'
-import { PerformancePage } from './pages/PerformancePage'
-import { StudentsPage } from './pages/StudentsPage'
-import { SchedulePage } from './pages/SchedulePage'
-import { IntegrationsPage } from './pages/IntegrationsPage'
+import { Loading } from './pages/common'
+
+// Page modules are loaded on demand so the initial sign-in bundle stays small.
+const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then((module) => ({ default: module.CampaignsPage })))
+const CampaignFormModal = lazy(() => import('./pages/CampaignsPage').then((module) => ({ default: module.CampaignFormModal })))
+const CollegesPage = lazy(() => import('./pages/CollegesPage').then((module) => ({ default: module.CollegesPage })))
+const PerformancePage = lazy(() => import('./pages/PerformancePage').then((module) => ({ default: module.PerformancePage })))
+const StudentsPage = lazy(() => import('./pages/StudentsPage').then((module) => ({ default: module.StudentsPage })))
+const SchedulePage = lazy(() => import('./pages/SchedulePage').then((module) => ({ default: module.SchedulePage })))
+const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((module) => ({ default: module.IntegrationsPage })))
 
 // Frontend: React 18 + TypeScript, built by Vite; page styles live in style.css.
 // Backend: Node.js + TypeScript + Fastify lives in apps/api/src; this file calls it over HTTP.
@@ -2182,6 +2187,8 @@ function App() {
         </header>
         <main className="page">
           <div className="demo-banner"><Sparkles size={16} /><span><strong>{API_MODE ? 'Server-backed workspace.' : 'Local demo mode.'}</strong> {API_MODE ? 'Accounts, counsellor access, and workspace data are stored on the server. Live calling, telephony metering, and automated overage collection are not connected.' : 'Calls are simulated, and sample data is saved in this browser only. No students are contacted and no information is sent to a server.'}</span></div>
+          <ErrorBoundary key={`${activeOrganizationId}:${activePage}`}>
+            <Suspense fallback={<Loading label="Loading page..." />}>
           {activePage === 'overview' && (user === 'Counselor'
             ? <CounselorOverview counselorName={counselorName} leads={roleLeads} calls={roleCalls} appointments={roleAppointments} onNavigate={navigate} onTestCall={() => showCallDemo()} onBook={() => setModal('appointment')} />
             : <Overview workspace={workspace} connectRate={connectRate} isSuperAdmin={user === 'Super Admin'} greeting={session?.name ?? activeOrganization.ownerName} onNavigate={navigate} onImport={() => fileInput.current?.click()} onTestCall={() => showCallDemo()} onNewCampaign={() => setModal('campaign')} onBook={() => setModal('appointment')} />)}
@@ -2225,12 +2232,18 @@ function App() {
           {activePage === 'operations' && user === 'Super Admin' && <OperationsPage workspace={workspace} onReset={resetActiveWorkspace} />}
           {activePage === 'organizations' && user === 'Super Admin' && <OrganizationsPage organizations={organizations} team={team} workspaces={workspaces} onStatusChange={updateOrganizationStatus} />}
           {activePage === 'team' && user !== 'Counselor' && <TeamPage members={team.filter((member) => member.organizationId === activeOrganizationId)} invitations={invitations} workspace={workspace} onAdd={addTeamMember} onToggle={toggleTeamMember} apiMode={API_MODE} />}
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
       <input ref={fileInput} type="file" accept=".csv,text/csv" hidden onChange={(event) => void handleImport(event.target.files?.[0])} />
       {toast && <div role="status" className="toast">{toast}</div>}
       {modal === 'lead' && <LeadForm counselors={activeCounselors.map((member) => member.name)} onClose={() => setModal(null)} onSave={saveLead} />}
-      {modal === 'campaign' && <CampaignFormModal mode="create" existingCampaigns={workspace.campaigns} onClose={() => setModal(null)} onSave={saveCampaign} />}
+      {modal === 'campaign' && (
+        <Suspense fallback={null}>
+          <CampaignFormModal mode="create" existingCampaigns={workspace.campaigns} onClose={() => setModal(null)} onSave={saveCampaign} />
+        </Suspense>
+      )}
       {modal === 'appointment' && <AppointmentForm leads={user === 'Counselor' ? roleLeads : workspace.leads} counselors={activeCounselors.map((member) => member.name)} counselor={user === 'Counselor' ? counselorName : undefined} onClose={() => setModal(null)} onSave={saveAppointment} />}
       {modal === 'knowledge' && user !== 'Counselor' && <KnowledgeForm onClose={() => setModal(null)} onSave={saveKnowledge} />}
       {modal === 'call' && selectedLead && <CallSimulator lead={selectedLead} campaign={callCampaign} organizationName={activeOrganization.name} onClose={() => setModal(null)} onComplete={completeCall} />}

@@ -11,6 +11,13 @@ node_modules
 dist
 dist-ssr
 *.local
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+*.trace.zip
+e2e/**/*.webm
+e2e/**/*.mp4
 
 # Editor directories and files
 .vscode/*

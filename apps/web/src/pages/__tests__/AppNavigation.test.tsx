@@ -1,0 +1,109 @@
+import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import App from '../../App'
+
+describe('Cross-Dashboard Navigation Regression Suite', () => {
+  it('signs in as Demo Admin and navigates cleanly across all six enhanced dashboards without console errors', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    render(<App />)
+
+    // Sign in via Demo Admin quick button
+    const adminBtn = await screen.findByRole('button', { name: /admin ananya/i })
+    fireEvent.click(adminBtn)
+
+    // 1. Students
+    fireEvent.click(await screen.findByRole('button', { name: /^students$/i }))
+    expect(await screen.findByRole('heading', { name: /students management/i }, { timeout: 5000 })).toBeInTheDocument()
+
+    // 2. Colleges
+    fireEvent.click(screen.getByRole('button', { name: /^colleges$/i }))
+    expect(await screen.findByRole('heading', { name: /colleges & courses catalogue/i }, { timeout: 5000 })).toBeInTheDocument()
+
+    // 3. Campaigns
+    fireEvent.click(screen.getByRole('button', { name: /^campaigns$/i }))
+    expect(await screen.findByTestId('lead-conversion-funnel', {}, { timeout: 5000 })).toBeInTheDocument()
+
+    // 4. Performance
+    fireEvent.click(screen.getByRole('button', { name: /^performance$/i }))
+    expect(await screen.findByTestId('performance-dashboard', {}, { timeout: 5000 })).toBeInTheDocument()
+
+    // 5. Working Hours & Assignment
+    fireEvent.click(screen.getByRole('button', { name: /working hours/i }))
+    expect(await screen.findByRole('heading', { name: /working hours & assignment/i }, { timeout: 5000 })).toBeInTheDocument()
+
+    // 6. Integrations
+    fireEvent.click(screen.getByRole('button', { name: /^integrations$/i }))
+    expect(await screen.findByTestId('integration-health-monitor', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(screen.getByTestId('webhook-event-logs')).toBeInTheDocument()
+    expect(screen.getByTestId('integration-activity-timeline')).toBeInTheDocument()
+
+    expect(consoleErrorSpy).not.toHaveBeenCalled()
+  })
+
+  it('signs out of Demo Owner cleanly, keeps #/login accessible across refresh, and switches to Counsellor role', async () => {
+    window.location.hash = '#/overview'
+    const { unmount } = render(<App />)
+
+    // 1. Sign in as Ananya Sharma (Organization Owner)
+    fireEvent.click(await screen.findByRole('button', { name: /admin ananya/i }))
+    expect(await screen.findByText(/welcome, ananya sharma/i)).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toContain('Admin')
+
+    // 2. Sign out of local demo
+    fireEvent.click(screen.getByRole('button', { name: /ananya sharma/i }))
+    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toBeNull()
+    expect(window.location.hash).toBe('#/login')
+
+    // 3. Navigating to #/login stays on Login page without bouncing to #/overview
+    window.location.hash = '#/login'
+    fireEvent(window, new HashChangeEvent('hashchange'))
+    expect(screen.getByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/login')
+
+    // 4. Refreshing after sign-out does not restore the previous owner session
+    unmount()
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(screen.queryByText(/welcome, ananya sharma/i)).not.toBeInTheDocument()
+
+    // 5. Switch to Counsellor role (Priya Nair)
+    fireEvent.click(screen.getByRole('button', { name: /counsellor priya/i }))
+    expect(await screen.findByRole('heading', { name: /welcome, priya nair/i })).toBeInTheDocument()
+    expect(localStorage.getItem('vilasat-local-session-v1')).toContain('Counselor')
+    expect(screen.queryByRole('button', { name: /^colleges$/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^integrations$/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^students$/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^performance$/i })).toBeInTheDocument()
+  })
+
+  it('hides registration when flag is disabled, rejects platform_admin login, and blocks Plans/Platform-Admin routes & nav', async () => {
+    window.location.hash = '#/login'
+    render(<App />)
+
+    // Registration UI must stay hidden when VITE_ENABLE_REGISTRATION is disabled
+    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /register your organization/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/super admin/i)).not.toBeInTheDocument()
+
+    // Direct login attempt for superadmin / platform_admin must be rejected
+    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'superadmin@vilasat.ai' } })
+    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'Vilasat@2026' } })
+    fireEvent.click(screen.getByRole('button', { name: /enter workspace/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/platform administrator accounts are not permitted/i)
+
+    // Sign in as Demo Admin and verify restricted nav links do not exist & restricted hashes redirect to #/overview
+    fireEvent.click(screen.getByRole('button', { name: /admin ananya/i }))
+    expect(await screen.findByText(/welcome, ananya sharma/i)).toBeInTheDocument()
+
+    for (const forbiddenLabel of [/^plans$/i, /^usage$/i, /^subscription$/i, /^payments$/i, /^revenue$/i, /^organizations$/i, /platform analytics/i, /^operations$/i]) {
+      expect(screen.queryByRole('button', { name: forbiddenLabel })).not.toBeInTheDocument()
+    }
+
+    for (const forbiddenHash of ['#/plans', '#/usage', '#/subscription', '#/payments', '#/revenue', '#/organizations', '#/platform-analytics', '#/operations']) {
+      window.location.hash = forbiddenHash
+      fireEvent(window, new HashChangeEvent('hashchange'))
+      expect(window.location.hash).toBe('#/overview')
+    }
+  })
+})

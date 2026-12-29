@@ -82,7 +82,7 @@ a { color: inherit; }
 .button-secondary { background: var(--paper); }
 .button-danger { color: var(--red); border-color: #e9c2ba; background: #fff9f7; }
 .button-small { min-height: 34px; padding: 6px 10px; font-size: 12px; border-radius: 8px; }
-.page { max-width: 1600px; margin: 0 auto; padding: 31px clamp(18px, 3vw, 46px) 50px; }
+.page { max-width: 1600px; margin: 0 auto; padding: 31px clamp(18px, 3vw, 46px) 50px; min-width: 0; }
 .page-intro { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; margin-bottom: 22px; }
 .page-intro h1 { font-family: Georgia, 'Times New Roman', serif; font-weight: 400; font-size: clamp(26px, 3vw, 36px); margin: 0; }
 .page-intro p { margin: 6px 0 0; max-width: 780px; color: var(--muted); line-height: 1.65; }
@@ -4095,6 +4095,7 @@ button.cm-kpi-card:hover {
   display: grid;
   gap: 16px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .pf-header {
@@ -4191,6 +4192,8 @@ button.cm-kpi-card:hover {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pf-filter-group {
@@ -4198,6 +4201,7 @@ button.cm-kpi-card:hover {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .pf-date-range {
@@ -4205,6 +4209,7 @@ button.cm-kpi-card:hover {
   border: 1px solid var(--sm-border);
   border-radius: 10px;
   padding: 4px 10px;
+  flex-wrap: wrap;
 }
 
 .pf-filter-icon {
@@ -4220,6 +4225,8 @@ button.cm-kpi-card:hover {
   color: var(--sm-text);
   padding: 4px 2px;
   min-height: 28px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .pf-date-sep {
@@ -4841,7 +4848,7 @@ button.cm-kpi-card:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .pf-bottom-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -4850,7 +4857,7 @@ button.cm-kpi-card:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .pf-charts-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pf-filter-actions {
     margin-left: 0;
@@ -4860,21 +4867,28 @@ button.cm-kpi-card:hover {
 
 @media (max-width: 560px) {
   .pf-kpi-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pf-donut-wrap {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .pf-date-range {
     width: 100%;
     flex-wrap: wrap;
+    padding: 6px 8px;
+  }
+  .pf-filter-field input[type="date"] {
+    width: 100%;
+    flex: 1 1 115px;
   }
   .pf-filter-group {
     width: 100%;
+    flex-wrap: wrap;
   }
   .pf-filter-group select {
-    max-width: none;
-    flex: 1;
+    max-width: 100%;
+    width: 100%;
+    flex: 1 1 140px;
   }
 }
 
@@ -5632,6 +5646,8 @@ button.cm-kpi-card:hover {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
   gap: 16px;
   align-items: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cp-feature-card {
@@ -5643,6 +5659,8 @@ button.cm-kpi-card:hover {
   background: #ffffff;
   border: 1px solid #e2e8f0;
   box-shadow: 0 2px 10px rgb(15 23 42 / 4%);
+  min-width: 0;
+  max-width: 100%;
 }
 
 .cp-feature-head {

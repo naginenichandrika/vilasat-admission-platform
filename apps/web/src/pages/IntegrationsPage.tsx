@@ -3,7 +3,7 @@ import { Activity, CheckCircle2, History, Plug, RefreshCw, RotateCcw, Search, Se
 import { apiRequest } from '../apiClient'
 import { IntegrationsExtendedPanels } from './featureCompletion/IntegrationsExtendedPanels'
 import {
-  Badge, ErrorNotice, Loading, Notice, PageHeader,
+  Badge, EmptyPanel, ErrorNotice, Loading, Notice, PageHeader,
   errorMessage, formatDateTime,
 } from './common'
 import {
@@ -79,6 +79,7 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -115,6 +116,8 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
   }, [])
 
   async function updateStatus(integration: Integration, status: string) {
+    if (updatingId === integration.id) return
+    setUpdatingId(integration.id)
     try {
       if (!apiMode) {
         localUpdateIntegrationStatus(integration.id, status)
@@ -130,6 +133,8 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       toast(`${integration.name} marked ${status}. Credential checks still run server-side before any live traffic.`)
     } catch (saveError) {
       setError(errorMessage(saveError))
+    } finally {
+      setUpdatingId(null)
     }
   }
 
@@ -197,7 +202,15 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
             {providerErrors[key] && <p className="field-hint">{providerErrors[key]}</p>}
           </div>
         ))}
-        {Object.keys(adapters).length === 0 && !loading && <p className="muted">No adapter status was returned.</p>}
+        {Object.keys(adapters).length === 0 && !loading && (
+          <div style={{ gridColumn: '1 / -1' }}>
+            <EmptyPanel
+              title="No adapter status was returned."
+              detail="Integration provider checks did not return any configured adapters."
+              action={<button type="button" className="button button-secondary button-small" onClick={() => void load()}>Retry check</button>}
+            />
+          </div>
+        )}
       </div>
 
       <Notice kind="warning">
@@ -254,6 +267,7 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
                           className="filter-select"
                           aria-label={`Status for ${integration.name}`}
                           value={integration.status}
+                          disabled={updatingId === integration.id}
                           onChange={(event) => void updateStatus(integration, event.target.value)}
                         >
                           <option value="connected">Connected</option>
@@ -276,7 +290,15 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
                 ))}
               </tbody>
             </table>
-            {integrations.length === 0 && !loading && <p className="muted" style={{ padding: 16 }}>No integrations configured for this organization.</p>}
+            {integrations.length === 0 && !loading && (
+              <div style={{ padding: 16 }}>
+                <EmptyPanel
+                  title="No integrations configured for this organization."
+                  detail="Add an integration provider such as WhatsApp, telephony, or Meta Lead Ads to track configuration and health status."
+                  action={<button type="button" className="button button-primary button-small" onClick={() => setShowCreate(true)}>Add integration</button>}
+                />
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -355,7 +377,30 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
                 </tbody>
               </table>
               {filteredEvents.length === 0 && (
-                <p className="muted" style={{ padding: 16 }}>No webhook events match your current filters.</p>
+                <div style={{ padding: 16 }}>
+                  <EmptyPanel
+                    title={eventQuery.trim() || eventStatusFilter !== 'All' ? 'No matching webhook events' : 'No webhook events recorded yet'}
+                    detail={
+                      eventQuery.trim() || eventStatusFilter !== 'All'
+                        ? 'No webhook events match your current filters.'
+                        : 'Incoming Meta, WhatsApp, and telephony webhook deliveries will appear here.'
+                    }
+                    action={
+                      (eventQuery.trim() || eventStatusFilter !== 'All') ? (
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => {
+                            setEventQuery('')
+                            setEventStatusFilter('All')
+                          }}
+                        >
+                          Clear filters
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                </div>
               )}
             </div>
           </section>
@@ -368,7 +413,10 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
             </div>
 
             {activities.length === 0 ? (
-              <p className="muted">No demo integration activities recorded yet.</p>
+              <EmptyPanel
+                title="No activity recorded yet"
+                detail="No demo integration activities recorded yet. Run a health check, retry an event, or simulate a Meta lead to see timeline events."
+              />
             ) : (
               <div className="sm-timeline">
                 {activities.slice(0, 12).map((act) => (
@@ -393,6 +441,100 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
             )}
           </section>
         </div>
+      )}
+
+      {!apiMode && (
+        <section className="panel" style={{ marginTop: 16 }} data-testid="pending-assignment-queue">
+          <div className="section-head">
+            <h2><Plug size={18} /> Pending / Unassigned Lead Queue &amp; Working Hours</h2>
+            <div className="in-head-actions">
+              <span className="muted">
+                {pendingLeadCount} pending · {availabilityInfo?.autoAssignmentEnabled ? 'Auto-assignment ON' : 'Manual mode'}
+              </span>
+              {pendingLeadCount > 0 && (
+                <button
+                  type="button"
+                  className="button button-secondary button-small"
+                  onClick={() => retryAllPending()}
+                >
+                  <RotateCcw size={13} /> Retry All Pending
+                </button>
+              )}
+            </div>
+          </div>
+
+          {availabilityInfo && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+              {availabilityInfo.evaluations.map((ev) => (
+                <span key={ev.counsellorId} className={`sm-pill ${availabilityTone(ev.reasonCode)}`} title={ev.reason}>
+                  {ev.counsellorName}: {ev.eligible ? `Eligible (${ev.activeLeads} leads)` : ev.reason}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {queueNotice && <Notice kind={queueNotice.kind}>{queueNotice.text}</Notice>}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lead</th>
+                  <th>Phone</th>
+                  <th>Status</th>
+                  <th>Availability Outcome / Reason</th>
+                  <th>Last Checked</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingQueue.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.studentName}</strong>
+                      <span className="lead-phone">{item.studentCode} · {item.source}</span>
+                    </td>
+                    <td>{item.phone}</td>
+                    <td>
+                      <span className={`sm-pill ${item.status === 'Assigned' ? 'sm-pill-green' : 'sm-pill-amber'}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                    <td>
+                      <span>{item.reason}</span>
+                      <span className="lead-phone">
+                        Attempts: {item.attempts}
+                        {item.assignedCounsellorName ? ` · Assigned to ${item.assignedCounsellorName}` : ''}
+                      </span>
+                    </td>
+                    <td>{formatDateTime(item.lastCheckedAt)}</td>
+                    <td>
+                      {item.status === 'Pending' ? (
+                        <button
+                          type="button"
+                          className="button button-secondary button-small"
+                          onClick={() => retryPendingLead(item.id)}
+                        >
+                          <RotateCcw size={13} /> Retry Assignment
+                        </button>
+                      ) : (
+                        <span className="muted">{item.assignedCounsellorName ?? 'Assigned'}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {pendingQueue.length === 0 && (
+              <div style={{ padding: 16 }}>
+                <EmptyPanel
+                  title="No pending leads in queue"
+                  detail="No pending or unassigned Meta leads in queue. Leads simulated when all counsellors are offline, on leave, on break, or in manual mode appear here."
+                />
+              </div>
+            )}
+          </div>
+        </section>
       )}
 
       <section className="panel" style={{ marginTop: 16 }}>
@@ -432,6 +574,7 @@ function IntegrationForm({ apiMode, onClose, onSaved, onError }: {
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
+    if (saving) return
     setSaving(true)
     setError(null)
     let parsed: Record<string, unknown>
@@ -494,10 +637,13 @@ function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onS
   const [city, setCity] = useState('')
   const [sending, setSending] = useState(false)
   const [localResult, setLocalResult] = useState<{ kind: 'success' | 'warning'; text: string } | null>(null)
+  const [localError, setLocalError] = useState<string | null>(null)
 
   async function submit() {
+    if (sending) return
     setSending(true)
     setLocalResult(null)
+    setLocalError(null)
     try {
       if (apiMode) {
         const result = await apiRequest<{ studentId: string | null; duplicate: boolean }>('/v1/integrations/meta/simulate', {
@@ -530,7 +676,9 @@ function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onS
       setPhone('')
       setCity('')
     } catch (simulateError) {
-      onError(errorMessage(simulateError))
+      const msg = errorMessage(simulateError)
+      setLocalError(msg)
+      onError(msg)
     } finally {
       setSending(false)
     }
@@ -540,6 +688,7 @@ function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onS
     <section className="panel" style={{ marginTop: 16 }} data-testid="meta-lead-simulator">
       <div className="section-head"><h2><Send size={18} /> Meta lead simulator (development only)</h2></div>
       <p className="field-hint">Exercises deduplication, consent defaults, and workload-based automatic counsellor assignment in local demo mode.</p>
+      {localError && <ErrorNotice message={localError} />}
       {localResult && <Notice kind={localResult.kind}>{localResult.text}</Notice>}
       <div className="form-grid">
         <div className="field"><label htmlFor="sim-external">External lead id</label><input id="sim-external" value={externalId} onChange={(event) => setExternalId(event.target.value)} /></div>

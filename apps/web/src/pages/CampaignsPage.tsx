@@ -795,7 +795,10 @@ export function CampaignsPage({
             <h3>Scheduled Campaigns ({schedules.length})</h3>
           </div>
           {schedules.length === 0 ? (
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>No campaign schedules created yet.</p>
+            <EmptyPanel
+              title="No campaign schedules created yet"
+              detail="Select a campaign above and choose start/end dates and calling hours to schedule it."
+            />
           ) : (
             <div className="cp-sched-table-wrap">
               <table className="cp-sched-table">

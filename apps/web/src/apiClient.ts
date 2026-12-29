@@ -9,6 +9,7 @@ export const IS_MOCK_QUERY = typeof window !== 'undefined' && (
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, '') ?? ''
 export const API_MODE = !IS_MOCK_QUERY && API_BASE_URL.length > 0
+export const REGISTRATION_ENABLED = String(import.meta.env.VITE_ENABLE_REGISTRATION ?? '').toLowerCase() === 'true'
 
 export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -27,18 +28,36 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
       const method = init?.method?.toUpperCase() ?? 'GET'
       throw new Error(`The API request ${method} ${path} timed out after 15 seconds. The API may be running, but this request did not finish.`)
     }
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('The request was cancelled or timed out before completing.')
+    }
     throw new Error(`Could not connect to the API at ${API_BASE_URL}. Check that it is running and reachable from this browser.`)
   }
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch {
-    throw new Error(`The API returned an invalid response (${response.status}).`)
+  let payload: unknown = null
+  const rawText = typeof response.text === 'function' ? await response.text() : undefined
+  if (rawText !== undefined) {
+    if (rawText.trim().length > 0) {
+      try {
+        payload = JSON.parse(rawText)
+      } catch {
+        throw new Error(`The API returned an invalid response (${response.status}).`)
+      }
+    } else if (!response.ok) {
+      throw new Error(`The API request failed (${response.status}).`)
+    }
+  } else {
+    try {
+      payload = await response.json()
+    } catch {
+      throw new Error(`The API returned an invalid response (${response.status}).`)
+    }
   }
   if (!response.ok) {
     const message = payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
       ? payload.error
-      : `The API request failed (${response.status}).`
+      : payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string'
+        ? payload.message
+        : `The API request failed (${response.status}).`
     throw new Error(message)
   }
   return payload as T

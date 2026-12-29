@@ -458,6 +458,8 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
   const [deleteTarget, setDeleteTarget] = useState<CollegeView | null>(null)
   const [showResetModal, setShowResetModal] = useState(false)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [exportingCsv, setExportingCsv] = useState(false)
+  const exportLockRef = useRef(false)
 
   const toastTimerRef = useRef<number | null>(null)
 
@@ -598,6 +600,7 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
   }
 
   async function confirmDelete(college: CollegeView) {
+    if (loading) return
     setError(null)
     try {
       if (!apiMode) {
@@ -720,63 +723,43 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
     [colleges, compareIds],
   )
 
-  function exportCollegesCsv() {
+  async function exportCollegesCsv() {
+    if (exportLockRef.current || exportingCsv || loading) return
     if (filteredColleges.length === 0) {
       setError('No matching colleges to export. Adjust or reset your filters.')
       return
     }
-    const csvEscape = (value: string) => `"${value.replaceAll('"', '""')}"`
-    const headers = [
-      'College Name',
-      'Short Name',
-      'Status',
-      'Country',
-      'State',
-      'City',
-      'Location',
-      'Address',
-      'Contact Person',
-      'Phone',
-      'Email',
-      'Website',
-      'Course Name',
-      'Degree',
-      'Duration',
-      'Fees',
-      'Course Eligibility',
-      'Entrance Exam',
-      'Admission Requirements',
-      'Qualification Requirements',
-      'Admission Process',
-    ]
-    const rows: string[][] = []
-    for (const college of filteredColleges) {
-      if (college.courses.length === 0) {
-        rows.push([
-          college.name,
-          college.shortName,
-          college.status,
-          college.country,
-          college.state,
-          college.city,
-          college.location,
-          college.address,
-          college.contactPerson,
-          college.contactPhone,
-          college.contactEmail,
-          college.website,
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          '',
-          college.eligibilityQualification,
-          college.admissionProcess,
-        ])
-      } else {
-        for (const course of college.courses) {
+    exportLockRef.current = true
+    setExportingCsv(true)
+    setError(null)
+    try {
+      const csvEscape = (value: string) => `"${value.replaceAll('"', '""')}"`
+      const headers = [
+        'College Name',
+        'Short Name',
+        'Status',
+        'Country',
+        'State',
+        'City',
+        'Location',
+        'Address',
+        'Contact Person',
+        'Phone',
+        'Email',
+        'Website',
+        'Course Name',
+        'Degree',
+        'Duration',
+        'Fees',
+        'Course Eligibility',
+        'Entrance Exam',
+        'Admission Requirements',
+        'Qualification Requirements',
+        'Admission Process',
+      ]
+      const rows: string[][] = []
+      for (const college of filteredColleges) {
+        if (college.courses.length === 0) {
           rows.push([
             college.name,
             college.shortName,
@@ -790,30 +773,62 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
             college.contactPhone,
             college.contactEmail,
             college.website,
-            course.name,
-            course.degree,
-            course.duration,
-            course.fees,
-            course.eligibility,
-            course.entranceExam ?? '',
-            course.admissionRequirements ?? '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
+            '',
             college.eligibilityQualification,
             college.admissionProcess,
           ])
+        } else {
+          for (const course of college.courses) {
+            rows.push([
+              college.name,
+              college.shortName,
+              college.status,
+              college.country,
+              college.state,
+              college.city,
+              college.location,
+              college.address,
+              college.contactPerson,
+              college.contactPhone,
+              college.contactEmail,
+              college.website,
+              course.name,
+              course.degree,
+              course.duration,
+              course.fees,
+              course.eligibility,
+              course.entranceExam ?? '',
+              course.admissionRequirements ?? '',
+              college.eligibilityQualification,
+              college.admissionProcess,
+            ])
+          }
         }
       }
+      const csvContent = [headers.map(csvEscape).join(','), ...rows.map((r) => r.map(csvEscape).join(','))].join('\r\n')
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `vilasat-colleges-courses-${new Date().toISOString().slice(0, 10)}.csv`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      showToast(`Exported ${filteredColleges.length} college${filteredColleges.length === 1 ? '' : 's'} (${rows.length} course row${rows.length === 1 ? '' : 's'}) to CSV.`)
+    } catch (exportErr) {
+      setToastMsg(null)
+      setError(`Unable to export colleges CSV: ${errorMessage(exportErr)}`)
+    } finally {
+      exportLockRef.current = false
+      setExportingCsv(false)
     }
-    const csvContent = [headers.map(csvEscape).join(','), ...rows.map((r) => r.map(csvEscape).join(','))].join('\r\n')
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `vilasat-colleges-courses-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-    showToast(`Exported ${filteredColleges.length} college${filteredColleges.length === 1 ? '' : 's'} (${rows.length} course row${rows.length === 1 ? '' : 's'}) to CSV.`)
   }
 
   return (
@@ -843,10 +858,12 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
           <button
             type="button"
             className="sm-btn sm-btn-outline"
-            onClick={exportCollegesCsv}
+            disabled={loading || exportingCsv || filteredColleges.length === 0}
+            aria-busy={exportingCsv}
+            onClick={() => void exportCollegesCsv()}
           >
             <Download size={15} />
-            <span>Export CSV</span>
+            <span>{exportingCsv ? 'Exporting…' : 'Export CSV'}</span>
           </button>
           <button
             type="button"
@@ -2103,6 +2120,7 @@ function CollegeFormModal({
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
+    if (saving) return
 
     const placements = parsePlacementsText(placementsText)
     if (!placements.ok) {
@@ -2857,6 +2875,7 @@ function CourseEditorModal({
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
+    if (saving) return
     if (name.trim().length < 2) {
       setError('Course Name is required (at least 2 characters).')
       return

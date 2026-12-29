@@ -93,6 +93,8 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
 
   const [data, setData] = useState<PerformanceDashboardData | null>(null)
   const [loading, setLoading] = useState<boolean>(true)
+  const [exporting, setExporting] = useState<boolean>(false)
+  const exportLockRef = useRef<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
@@ -169,28 +171,6 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
     void loadDashboard(appliedFilters, true)
   }
 
-  async function handleExportCsv() {
-    if (!apiMode) return
-    setExporting(true)
-    try {
-      const params = new URLSearchParams({ from: appliedFilters.startDate, to: appliedFilters.endDate })
-      const { blob, filename } = await apiDownload(`/v1/reports/export?${params.toString()}`)
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = filename
-      document.body.appendChild(link)
-      link.click()
-      document.body.removeChild(link)
-      URL.revokeObjectURL(url)
-      showNotice('Performance CSV exported from the server.')
-    } catch (exportError) {
-      setError(errorMessage(exportError))
-    } finally {
-      setExporting(false)
-    }
-  }
-
   const counsellorOptions = useMemo(() => data?.counsellors ?? [], [data?.counsellors])
   const campaignOptions = useMemo(() => data?.campaigns ?? [], [data?.campaigns])
 
@@ -202,6 +182,104 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
     && data.kpis.totalCalls === 0
     && data.counsellorPerformance.length === 0,
   )
+
+  async function handleExportCsv() {
+    if (!canManage || exportLockRef.current || exporting || loading) return
+    if (!apiMode && (!data || isEmpty)) {
+      setError('No performance metrics available to export.')
+      return
+    }
+    exportLockRef.current = true
+    setExporting(true)
+    setError(null)
+    try {
+      if (apiMode) {
+        const params = new URLSearchParams({ from: appliedFilters.startDate, to: appliedFilters.endDate })
+        const { blob, filename } = await apiDownload(`/v1/reports/export?${params.toString()}`)
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = filename
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+        showNotice('Performance CSV exported from the server.')
+        return
+      }
+      if (!data) {
+        setError('No performance metrics available to export.')
+        return
+      }
+      const csvEscape = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`
+      const headers = [
+        'Section',
+        'Name',
+        'Range Start',
+        'Range End',
+        'Total Leads',
+        'Total Calls',
+        'Connected Calls',
+        'Interested',
+        'Conversions',
+        'Conversion Rate (%)',
+      ]
+      const rows: (string | number)[][] = [
+        [
+          'Summary KPIs',
+          'Workspace Totals',
+          appliedFilters.startDate,
+          appliedFilters.endDate,
+          data.kpis.totalLeads,
+          data.kpis.totalCalls,
+          data.kpis.connectedCalls,
+          data.kpis.interestedStudents,
+          data.kpis.conversions,
+          data.kpis.totalLeads > 0 ? Math.round((data.kpis.conversions / data.kpis.totalLeads) * 1000) / 10 : 0,
+        ],
+        ...data.counsellorPerformance.map((row) => [
+          'Counsellor',
+          row.counsellorName,
+          appliedFilters.startDate,
+          appliedFilters.endDate,
+          '',
+          row.callsCompleted,
+          '',
+          row.interestedLeads,
+          row.admissions,
+          row.conversionRate,
+        ]),
+        ...data.campaignPerformance.map((row) => [
+          'Campaign',
+          row.campaignName,
+          appliedFilters.startDate,
+          appliedFilters.endDate,
+          row.leads,
+          row.calls,
+          '',
+          '',
+          row.conversions,
+          row.leads > 0 ? Math.round((row.conversions / row.leads) * 1000) / 10 : 0,
+        ]),
+      ]
+      const csvContent = [headers.map(csvEscape).join(','), ...rows.map((r) => r.map(csvEscape).join(','))].join('\r\n')
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `vilasat-performance-${appliedFilters.startDate}-to-${appliedFilters.endDate}.csv`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      showNotice(`Exported performance report (${rows.length} rows) to CSV.`)
+    } catch (exportErr) {
+      setError(`Unable to export performance report: ${errorMessage(exportErr)}`)
+    } finally {
+      exportLockRef.current = false
+      setExporting(false)
+    }
+  }
 
   const expectedApiPath = useMemo(() => buildPerformanceQueryUrl(appliedFilters), [appliedFilters])
 
@@ -226,16 +304,17 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
         </div>
 
         <div className="pf-header-actions">
-          {apiMode && canManage && (
+          {canManage && (
             <button
               type="button"
               className="sm-btn sm-btn-outline"
               onClick={() => void handleExportCsv()}
-              disabled={exporting}
+              disabled={loading || exporting || !data || isEmpty}
+              aria-busy={exporting}
               data-testid="pf-header-export"
             >
               <Download size={15} />
-              <span>{exporting ? 'Exporting...' : 'Export CSV'}</span>
+              <span>{exporting ? 'Exporting…' : 'Export CSV'}</span>
             </button>
           )}
           <button

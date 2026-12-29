@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react'
+import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
 export function PageHeader({ eyebrow, title, description, actions }: {
@@ -87,8 +87,22 @@ export function Dialog({ title, subtitle, onClose, wide, children }: {
   )
 }
 
-export function EmptyPanel({ title, detail }: { title: string; detail: string }) {
-  return <div className="empty-state"><strong>{title}</strong><span>{detail}</span></div>
+export function EmptyPanel({
+  title,
+  detail,
+  action,
+}: {
+  title: string
+  detail: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="empty-state">
+      <strong>{title}</strong>
+      <span>{detail}</span>
+      {action && <div style={{ marginTop: 10 }}>{action}</div>}
+    </div>
+  )
 }
 
 const STATUS_TONES: Record<string, string> = {
@@ -144,4 +158,43 @@ export function isoDateDaysAgo(days: number): string {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'The request failed.'
+}
+
+export class DashboardErrorBoundary extends Component<
+  { children: ReactNode; resetKey?: string | number; title?: string },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode; resetKey?: string | number; title?: string }) {
+    super(props)
+    this.state = { hasError: false, message: '' }
+  }
+
+  static getDerivedStateFromError(error: unknown): { hasError: boolean; message: string } {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'Unexpected display error.',
+    }
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string | number }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, message: '' })
+    }
+  }
+
+  componentDidCatch(error: unknown, info: ErrorInfo) {
+    console.error('Dashboard render failure:', error, info.componentStack)
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children
+    return (
+      <div className="panel" style={{ marginTop: 12 }}>
+        <ErrorNotice
+          message={`${this.props.title ?? 'This section failed to load.'} ${this.state.message}`.trim()}
+          onRetry={() => this.setState({ hasError: false, message: '' })}
+        />
+      </div>
+    )
+  }
 }

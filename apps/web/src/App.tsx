@@ -33,6 +33,7 @@ type UserRole = 'Admin' | 'Counselor'
 type OrganizationKind = 'College' | 'Consultancy' | 'School'
 type OrganizationStatus = 'Approved' | 'Suspended'
 
+// Shared voice scripts used by simulated calls.
 const callLanguages = [
   { name: 'English', locale: 'en-IN' },
   { name: 'Telugu', locale: 'te-IN' },
@@ -247,7 +248,12 @@ function mapApiOrganization(organization: ApiOrganization): Organization {
   }
 }
 
+const PLATFORM_ADMIN_REJECTED_MSG = 'Platform administrator accounts are not permitted in this workspace.'
+
 function mapApiSession(session: ApiSession): DemoSession {
+  if (session.role === 'platform_admin') {
+    throw new Error(PLATFORM_ADMIN_REJECTED_MSG)
+  }
   const role: UserRole = session.role === 'counselor' ? 'Counselor' : 'Admin'
   return {
     role,
@@ -879,7 +885,7 @@ function CallSimulator({ lead, campaign, organizationName, onClose, onComplete }
 }
 
 // Sign-in, organization registration, invitation acceptance, and password recovery.
-function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordReset, onResetPassword, onAcceptInvitation, registrationEnabled }: {
+function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordReset, onResetPassword, onAcceptInvitation, registrationEnabled, authError }: {
   onLogin: (email: string, password: string) => Promise<string | undefined>
   onRegister: (registration: OrganizationRegistration) => Promise<string>
   onVerifyRegistration: (email: string, code: string) => Promise<void>
@@ -887,6 +893,7 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
   onResetPassword: (email: string, code: string, password: string) => Promise<string>
   onAcceptInvitation: (token: string, password: string) => Promise<void>
   registrationEnabled: boolean
+  authError?: string
 }) {
   const [email, setEmail] = useState(API_MODE ? '' : 'admin@vilasat.ai')
   const [password, setPassword] = useState(API_MODE ? '' : 'demo-access')
@@ -1020,9 +1027,9 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
       <section className="login-form-wrap">
         <div className="login-form">
           <div className="eyebrow">{invitationToken ? 'Counsellor account' : 'Organization workspace'}</div>
-          <h1>{registering ? registrationEmail ? 'Verify your email' : 'Register organization' : invitationToken ? 'Accept invitation' : resettingPassword ? 'Reset password' : 'Sign in'}</h1>
-          <p>{registering ? registrationEmail ? `Enter the six-digit code sent to ${registrationEmail}.` : API_MODE ? 'Create a workspace for your college, consultancy, or school. Verify the owner email to activate the account.' : 'Create a local demo workspace for your college, consultancy, or school.' : invitationToken ? 'Set a password to join your organization’s counsellor team.' : resettingPassword ? resetCodeSent ? `If an active account uses ${email}, a reset code will be sent. Check that the address is spelled correctly and check your spam folder. For account security, we can’t confirm whether an email is registered.` : 'We’ll email a one-time code to the address registered with your account.' : API_MODE ? 'Sign in with your organization, counsellor, or Vilasat admin account.' : 'Use a demo account or sign in with your organization account.'}</p>
-          {registering && registrationEmail ? (
+          <h1>{registrationEnabled && registering ? registrationEmail ? 'Verify your email' : 'Register organization' : invitationToken ? 'Accept invitation' : resettingPassword ? 'Reset password' : 'Sign in'}</h1>
+          <p>{registrationEnabled && registering ? registrationEmail ? `Enter the six-digit code sent to ${registrationEmail}.` : API_MODE ? 'Create a workspace for your college, consultancy, or school. Verify the owner email to activate the account.' : 'Create a local demo workspace for your college, consultancy, or school.' : invitationToken ? 'Set a password to join your organization’s counsellor team.' : resettingPassword ? resetCodeSent ? `If an active account uses ${email}, a reset code will be sent. Check that the address is spelled correctly and check your spam folder. For account security, we can’t confirm whether an email is registered.` : 'We’ll email a one-time code to the address registered with your account.' : API_MODE ? 'Sign in with your organization, counsellor, or admission manager account.' : 'Use a demo account or sign in with your organization account.'}</p>
+          {registrationEnabled && registering && registrationEmail ? (
             <form key="organization-email-verification" onSubmit={submitRegistrationCode}>
               <div className="field"><label htmlFor="registration-code">Email verification code</label><input id="registration-code" inputMode="numeric" autoComplete="one-time-code" value={registrationCode} onChange={(event) => setRegistrationCode(event.target.value.replace(/\D/g, '').slice(0, 6))} minLength={6} maxLength={6} required /></div>
               {registrationMessage && <div className="registration-success" role="status">{registrationMessage}</div>}
@@ -1030,7 +1037,7 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
               <button className="button button-primary login-submit" type="submit" disabled={busy || registrationCode.length !== 6}>{busy ? 'Verifying…' : 'Verify email and create workspace'} <ArrowRight size={16} /></button>
               <button className="link-button" type="button" onClick={() => { setRegistrationEmail(''); setRegistrationCode(''); setRegistrationMessage(''); setError('') }}>Back to registration details</button>
             </form>
-          ) : registering ? (
+          ) : registrationEnabled && registering ? (
             <form key="organization-registration" onSubmit={submitRegistration}>
               <div className="field"><label htmlFor="register-organization">Organization name</label><input id="register-organization" name="organization" required maxLength={100} placeholder="e.g. Sunrise Degree College" /></div>
               <div className="field"><label htmlFor="register-kind">Organization type</label><select id="register-kind" name="kind"><option>College</option><option>Consultancy</option><option>School</option></select></div>
@@ -1066,7 +1073,7 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
           <div className="field"><label htmlFor="login-email">Work email</label><input id="login-email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
           <div className="field"><label htmlFor="login-password">Password</label><div className="password-input-wrap"><input id="login-password" type={passwordVisible ? 'text' : 'password'} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required /><button className="password-visibility" type="button" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-pressed={passwordVisible} onClick={() => setPasswordVisible((visible) => !visible)}><span>{passwordVisible ? 'Hide' : 'Show'}</span>{passwordVisible ? <EyeOff size={17} /> : <Eye size={17} />}</button></div></div>
           {resetMessage && <div className="registration-success" role="status">{resetMessage}</div>}
-          {error && <div className="login-error">{error}</div>}
+          {(error || authError) && <div className="login-error" role="alert">{error || authError}</div>}
           <button className="button button-primary login-submit" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Enter workspace'} <ArrowRight size={16} /></button>
           {API_MODE && <button type="button" className="link-button" onClick={() => { setResettingPassword(true); setResetCodeSent(false); setResetMessage(''); setError('') }}>Forgot password?</button>}
           {!API_MODE && <div className="demo-accounts">
@@ -1204,8 +1211,16 @@ function App() {
     }
     return null
   })
+  const rawRegFlag = import.meta.env.VITE_ENABLE_REGISTRATION
+  const envRegistrationOverride = rawRegFlag !== undefined && String(rawRegFlag).trim() !== ''
+    ? String(rawRegFlag).trim().toLowerCase() === 'true'
+    : null
+  const [authError, setAuthError] = useState('')
   const [apiReady, setApiReady] = useState(!API_MODE)
-  const [registrationEnabled, setRegistrationEnabled] = useState(!API_MODE)
+  const [registrationEnabled, setRegistrationEnabled] = useState<boolean>(() => {
+    if (envRegistrationOverride !== null) return envRegistrationOverride
+    return !API_MODE
+  })
   const user = session?.role ?? null
   const activeOrganizationId = session?.organizationId ?? DEMO_ORGANIZATION_ID
   const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId) ?? initialOrganizations[0]
@@ -1234,15 +1249,16 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null)
 
   // Single-organization deployments only show public registration while it is
-  // open (bootstrap before the first organization exists).
+  // open (bootstrap before the first organization exists), unless overridden
+  // explicitly via VITE_ENABLE_REGISTRATION.
   useEffect(() => {
-    if (!API_MODE) return
+    if (!API_MODE || envRegistrationOverride !== null) return
     let active = true
     void apiRequest<{ enabled: boolean }>('/v1/auth/registration-status')
       .then((result) => { if (active) setRegistrationEnabled(Boolean(result.enabled)) })
       .catch(() => { if (active) setRegistrationEnabled(false) })
     return () => { active = false }
-  }, [])
+  }, [envRegistrationOverride])
 
   // Restore the API session or persist demo data and keep navigation in sync.
   useEffect(() => {
@@ -1296,7 +1312,12 @@ function App() {
       try {
         const result = await apiRequest<{ session: ApiSession; organization: ApiOrganization | null }>('/v1/auth/me')
         if (result.session.role === 'platform_admin') {
-          throw new Error('Platform administration is not available in this organization workspace.')
+          void apiRequest('/v1/auth/logout', { method: 'POST' }).catch(() => undefined)
+          if (active) {
+            setSession(null)
+            setAuthError(PLATFORM_ADMIN_REJECTED_MSG)
+          }
+          return
         }
         if (!result.organization) throw new Error('Your account is not linked to an organization.')
         const tenant = mapApiOrganization(result.organization)
@@ -1305,6 +1326,7 @@ function App() {
           ? await loadApiTeam()
           : null
         if (!active) return
+        setAuthError('')
         setSession(mapApiSession(result.session))
         setOrganizations([tenant])
         setWorkspaces((previous) => ({ ...previous, [tenant.id]: data }))
@@ -1312,7 +1334,9 @@ function App() {
         setInvitations(apiTeam?.invitations ?? [])
       } catch (error) {
         if (active && !(error instanceof Error && error.message === 'Sign in is required.')) {
-          setToast(error instanceof Error ? error.message : 'Unable to restore the organization session.')
+          const msg = error instanceof Error ? error.message : 'Unable to restore the organization session.'
+          setAuthError(msg)
+          setToast(msg)
         }
       } finally {
         if (active) setApiReady(true)
@@ -1339,8 +1363,8 @@ function App() {
   useEffect(() => {
     const onHashChange = () => {
       const key = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
-      const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
-      if (roleNavigation.some((item) => item.key === key)) setPage(key)
+      const allowedNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+      if (allowedNavigation.some((item) => item.key === key)) setPage(key)
       else {
         setPage('overview')
         window.location.hash = '/overview'
@@ -1348,6 +1372,16 @@ function App() {
     }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
+  }, [user])
+
+  useEffect(() => {
+    if (!user) return
+    const allowedNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+    const rawKey = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
+    if (rawKey && !allowedNavigation.some((item) => item.key === rawKey)) {
+      setPage('overview')
+      window.location.hash = '/overview'
+    }
   }, [user])
 
   useEffect(() => {
@@ -1379,8 +1413,8 @@ function App() {
 
   // Keep the selected page and browser URL aligned with the user's allowed navigation.
   const navigate = (next: PageKey) => {
-    const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
-    if (!roleNavigation.some((item) => item.key === next)) {
+    const allowedNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+    if (!allowedNavigation.some((item) => item.key === next)) {
       setPage('overview')
       window.location.hash = '/overview'
       return
@@ -1392,7 +1426,9 @@ function App() {
   // Authentication actions: apply sessions, sign in/out, register, and recover accounts.
   const applyApiSession = async (result: { session: ApiSession; organization: ApiOrganization | null }) => {
     if (result.session.role === 'platform_admin') {
-      throw new Error('Platform administration is not available in this organization workspace.')
+      void apiRequest('/v1/auth/logout', { method: 'POST' }).catch(() => undefined)
+      setSession(null)
+      throw new Error(PLATFORM_ADMIN_REJECTED_MSG)
     }
     if (!result.organization) throw new Error('Your account is not linked to an organization.')
     const tenant = mapApiOrganization(result.organization)
@@ -1400,8 +1436,9 @@ function App() {
     const apiTeam = ['owner', 'admin'].includes(result.session.role)
       ? await loadApiTeam()
       : null
+    setAuthError('')
     setOrganizations([tenant])
-    setWorkspaces((previous) => ({ ...previous, [tenant.id]: data }))
+    setWorkspaces({ [tenant.id]: data })
     setSession(mapApiSession(result.session))
     setTeam(apiTeam?.members ?? [])
     setInvitations(apiTeam?.invitations ?? [])
@@ -1411,6 +1448,7 @@ function App() {
   }
 
   const signIn = async (email: string, password: string): Promise<string | undefined> => {
+    setAuthError('')
     if (API_MODE) {
       const result = await apiRequest<{ session: ApiSession; organization: ApiOrganization | null }>('/v1/auth/login', {
         method: 'POST',
@@ -1452,7 +1490,10 @@ function App() {
       void apiRequest('/v1/auth/logout', { method: 'POST' }).catch((error: unknown) => {
         setToast(error instanceof Error ? `Sign-out failed: ${error.message}` : 'Sign-out failed.')
       })
+      setWorkspaces({})
+      setOrganizations([])
     }
+    setAuthError('')
     setSession(null)
     setTeam([])
     setInvitations([])
@@ -1465,6 +1506,9 @@ function App() {
   }
 
   const registerOrganization = async (registration: OrganizationRegistration): Promise<string> => {
+    if (!registrationEnabled) {
+      return 'Self-service organization registration is disabled.'
+    }
     if (API_MODE) {
       const result = await apiRequest<{ message: string }>('/v1/auth/register', {
         method: 'POST',
@@ -1512,6 +1556,9 @@ function App() {
   }
 
   const verifyOrganizationEmail = async (email: string, code: string): Promise<void> => {
+    if (!registrationEnabled) {
+      throw new Error('Self-service organization registration is disabled.')
+    }
     const result = await apiRequest<{ session: ApiSession; organization: ApiOrganization }>('/v1/auth/verify-registration', {
       method: 'POST',
       body: JSON.stringify({ email, code }),
@@ -1782,7 +1829,7 @@ function App() {
 
   const newCampaignButton = <button type="button" className="button button-primary top-new" onClick={() => setModal('campaign')}><Plus size={16} />New campaign</button>
 
-  // Refresh current organization data from the API.
+  // Refresh current organization data from the API or local demo state.
   const refreshWorkspace = async () => {
     if (!API_MODE || !session?.organizationId) {
       setToast('Workspace refreshed from local demo data.')
@@ -1806,10 +1853,10 @@ function App() {
     onResetPassword={resetPassword}
     onAcceptInvitation={acceptCounselorInvitation}
     registrationEnabled={registrationEnabled}
+    authError={authError}
   />
 
-  const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
-  const visibleNavigation = roleNavigation
+  const visibleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
   const activePage = visibleNavigation.some((item) => item.key === page) ? page : 'overview'
   const currentNav = visibleNavigation.find((item) => item.key === activePage)
   const assignedLeadIds = new Set(roleLeads.map((lead) => lead.id))
@@ -1845,7 +1892,7 @@ function App() {
           <div className="runtime-note">No provider connected<br />Calling window 10:00–19:00 IST</div>
         </div>
         <button type="button" className="profile-button" onClick={signOut} title={API_MODE ? 'Sign out' : 'Sign out of local demo'}>
-          <span className="avatar">{initials(session?.name ?? '')}</span><span className="profile-copy"><span className="profile-name">{session?.name}</span><span className="profile-role">{user === 'Admin' ? 'Organization owner' : 'Counsellor'} · Sign out</span></span><LogOut className="profile-more" size={15} style={{ marginLeft: 'auto', color: '#91b7aa' }} />
+          <span className="avatar">{initials(session?.name ?? '')}</span><span className="profile-copy"><span className="profile-name">{session?.name}</span><span className="profile-role">{session?.apiRole === 'admission_manager' ? 'Admission manager' : user === 'Admin' ? 'Organization owner' : 'Counsellor'} · Sign out</span></span><LogOut className="profile-more" size={15} style={{ marginLeft: 'auto', color: '#91b7aa' }} />
         </button>
       </aside>
 
@@ -1878,7 +1925,7 @@ function App() {
         <main className="page">
           <div className="demo-banner"><Sparkles size={16} /><span><strong>{API_MODE ? 'Server-backed workspace.' : 'Local demo mode.'}</strong> {API_MODE ? 'Accounts, counsellor access, and workspace data are stored on the server. Live calling, telephony metering, and automated overage collection are not connected.' : 'Calls are simulated, and sample data is saved in this browser only. No students are contacted and no information is sent to a server.'}</span></div>
           <ErrorBoundary key={`${activeOrganizationId}:${activePage}`}>
-            <Suspense fallback={<Loading label="Loading page..." />}>
+            <Suspense fallback={<Loading label="Loading dashboard…" />}>
           {activePage === 'overview' && (user === 'Counselor'
             ? <CounselorOverview counselorName={counselorName} leads={roleLeads} calls={roleCalls} appointments={roleAppointments} onNavigate={navigate} onTestCall={() => showCallDemo()} onBook={() => setModal('appointment')} />
             : <Overview workspace={workspace} connectRate={connectRate} greeting={session?.name ?? activeOrganization.ownerName} onNavigate={navigate} onImport={() => fileInput.current?.click()} onTestCall={() => showCallDemo()} onNewCampaign={() => setModal('campaign')} onBook={() => setModal('appointment')} />)}
@@ -1926,9 +1973,11 @@ function App() {
       {toast && <div role="status" className="toast">{toast}</div>}
       {modal === 'lead' && <LeadForm counselors={activeCounselors.map((member) => member.name)} onClose={() => setModal(null)} onSave={saveLead} />}
       {modal === 'campaign' && (
-        <Suspense fallback={null}>
-          <CampaignFormModal mode="create" existingCampaigns={workspace.campaigns} onClose={() => setModal(null)} onSave={saveCampaign} />
-        </Suspense>
+        <ErrorBoundary key="campaign-modal">
+          <Suspense fallback={<Loading label="Loading campaign form…" />}>
+            <CampaignFormModal mode="create" existingCampaigns={workspace.campaigns} onClose={() => setModal(null)} onSave={saveCampaign} />
+          </Suspense>
+        </ErrorBoundary>
       )}
       {modal === 'appointment' && <AppointmentForm leads={user === 'Counselor' ? roleLeads : workspace.leads} counselors={activeCounselors.map((member) => member.name)} counselor={user === 'Counselor' ? counselorName : undefined} onClose={() => setModal(null)} onSave={saveAppointment} />}
       {modal === 'knowledge' && user !== 'Counselor' && <KnowledgeForm onClose={() => setModal(null)} onSave={saveKnowledge} />}
@@ -1938,7 +1987,7 @@ function App() {
   )
 }
 
-// Admin overview dashboard.
+// Workspace overview dashboard.
 function Overview({ workspace, connectRate, greeting, onNavigate, onImport, onTestCall, onNewCampaign, onBook }: {
   workspace: WorkspaceData
   connectRate: number

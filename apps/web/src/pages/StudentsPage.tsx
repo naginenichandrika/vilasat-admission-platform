@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CalendarClock,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { apiDownload, apiRequest } from '../apiClient'
 import {
+  DashboardErrorBoundary,
   Dialog,
   EmptyPanel,
   ErrorNotice,
@@ -33,16 +34,15 @@ import {
   Notice,
   errorMessage,
 } from './common'
-import {
-  StudentProfileView,
-  type ProfileTabKey,
-  type StudentDetailModel,
-} from './StudentProfileView'
-import {
-  StudentDetailsDrawer,
-  type DrawerDetailModel,
-  type DrawerTabKey,
-} from './StudentDetailsDrawer'
+import type { ProfileTabKey, StudentDetailModel } from './StudentProfileView'
+import type { DrawerDetailModel, DrawerTabKey } from './StudentDetailsDrawer'
+
+const StudentProfileView = lazy(() =>
+  import('./StudentProfileView').then((m) => ({ default: m.StudentProfileView })),
+)
+const StudentDetailsDrawer = lazy(() =>
+  import('./StudentDetailsDrawer').then((m) => ({ default: m.StudentDetailsDrawer })),
+)
 import { resolveStudentName } from './studentProfileHelpers'
 import { StudentImportDialog } from './featureCompletion/StudentImportPanel'
 import {
@@ -364,6 +364,8 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [exportingCsv, setExportingCsv] = useState<'all' | 'selected' | null>(null)
+  const exportLockRef = useRef(false)
   const requestSeqRef = useRef(0)
   const drawerTriggerRef = useRef<HTMLElement | null>(null)
 
@@ -700,9 +702,13 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
   }
 
   async function exportStudentsCsv(onlySelected = false) {
+    if (exportLockRef.current || exportingCsv) return
     const exportSelected = onlySelected && selectedIds.length > 0
-    if (apiMode) {
-      try {
+    exportLockRef.current = true
+    setExportingCsv(onlySelected ? 'selected' : 'all')
+    setError(null)
+    try {
+      if (apiMode) {
         const params = new URLSearchParams({ q: debouncedQuery, status })
         if (counsellorFilter !== 'all') params.set('counselorId', counsellorFilter)
         if (courseFilter !== 'all') params.set('course', courseFilter)
@@ -717,77 +723,81 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
         link.click()
         document.body.removeChild(link)
         URL.revokeObjectURL(url)
-        setError(null)
         toast(exportSelected ? `Exported ${selectedIds.length} selected student${selectedIds.length === 1 ? '' : 's'} to CSV.` : 'Student CSV exported from the server.')
-      } catch (exportError) {
-        setError(errorMessage(exportError))
+        return
       }
-      return
-    }
-    const sourceRows = exportSelected
-      ? students.filter((s) => selectedIds.includes(s.id))
-      : localListStudents({
-        q: debouncedQuery,
-        status,
-        course: courseFilter,
-        city: cityFilter,
-        counsellorId: counsellorFilter,
-        limit: 5000,
-        offset: 0,
-      }).students as ApiStudent[]
+      const sourceRows = exportSelected
+        ? students.filter((s) => selectedIds.includes(s.id))
+        : localListStudents({
+          q: debouncedQuery,
+          status,
+          course: courseFilter,
+          city: cityFilter,
+          counsellorId: counsellorFilter,
+          limit: 5000,
+          offset: 0,
+        }).students as ApiStudent[]
 
-    if (sourceRows.length === 0) {
-      setError('No student records match the current selection to export.')
-      return
-    }
+      if (sourceRows.length === 0) {
+        setError('No student records match the current selection to export.')
+        return
+      }
 
-    const csvEscape = (value: string) => `"${value.replaceAll('"', '""')}"`
-    const headers = [
-      'Student Code',
-      'Full Name',
-      'Phone',
-      'Email',
-      'City',
-      'Qualification',
-      'Preferred Course',
-      'Preferred College',
-      'Preferred City',
-      'Status',
-      'Counsellor',
-      'Consent',
-      'Created At',
-    ]
-    const lines = [
-      headers.map(csvEscape).join(','),
-      ...sourceRows.map((s) => {
-        const cName = s.counsellorName ?? counsellorMap.get(assignedId(s) ?? '')?.fullName ?? 'Unassigned'
-        return [
-          studentCode(s),
-          studentName(s),
-          s.phone,
-          s.email ?? '',
-          s.city ?? '',
-          studentEducation(s),
-          preferredCourse(s),
-          preferredCollege(s),
-          String((s as { preferredCity?: string | null }).preferredCity ?? s.city ?? ''),
-          displayStatusLabel(s),
-          cName,
-          s.consent ? 'Yes' : 'No',
-          String(s.createdAt ?? s.created_at ?? ''),
-        ].map(csvEscape).join(',')
-      }),
-    ]
-    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `vilasat-students-${new Date().toISOString().slice(0, 10)}.csv`
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
-    toast(`Exported ${sourceRows.length} student${sourceRows.length === 1 ? '' : 's'} to CSV.`)
+      const csvEscape = (value: string) => `"${value.replaceAll('"', '""')}"`
+      const headers = [
+        'Student Code',
+        'Full Name',
+        'Phone',
+        'Email',
+        'City',
+        'Qualification',
+        'Preferred Course',
+        'Preferred College',
+        'Preferred City',
+        'Status',
+        'Counsellor',
+        'Consent',
+        'Created At',
+      ]
+      const lines = [
+        headers.map(csvEscape).join(','),
+        ...sourceRows.map((s) => {
+          const cName = s.counsellorName ?? counsellorMap.get(assignedId(s) ?? '')?.fullName ?? 'Unassigned'
+          return [
+            studentCode(s),
+            studentName(s),
+            s.phone,
+            s.email ?? '',
+            s.city ?? '',
+            studentEducation(s),
+            preferredCourse(s),
+            preferredCollege(s),
+            String((s as { preferredCity?: string | null }).preferredCity ?? s.city ?? ''),
+            displayStatusLabel(s),
+            cName,
+            s.consent ? 'Yes' : 'No',
+            String(s.createdAt ?? s.created_at ?? ''),
+          ].map(csvEscape).join(',')
+        }),
+      ]
+      const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      const dateStamp = new Date().toISOString().slice(0, 10)
+      link.href = url
+      link.download = onlySelected ? `vilasat-students-selected-${dateStamp}.csv` : `vilasat-students-${dateStamp}.csv`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      toast(`Exported ${sourceRows.length} student${sourceRows.length === 1 ? '' : 's'} to CSV.`)
+    } catch (exportError) {
+      setMessage(null)
+      setError(`Unable to export students CSV: ${errorMessage(exportError)}`)
+    } finally {
+      exportLockRef.current = false
+      setExportingCsv(null)
+    }
   }
 
   async function runBulkAssign(overrideCounsellorId?: string) {
@@ -916,7 +926,9 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
       {detail ? (
         <>
           {error && <ErrorNotice message={error} onRetry={() => void refreshAll()} />}
-          <StudentProfileView
+          <DashboardErrorBoundary resetKey={detail.student.id} title="Student profile failed to render.">
+            <Suspense fallback={<Loading label="Loading student profile…" />}>
+              <StudentProfileView
             detail={detail}
             apiMode={apiMode}
             canManage={canManage}
@@ -949,6 +961,8 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
             onNotify={toast}
             onError={setError}
           />
+            </Suspense>
+          </DashboardErrorBoundary>
         </>
       ) : (
         <>
@@ -963,9 +977,15 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
           </p>
         </div>
         <div className="sm-header-actions">
-          <button type="button" className="sm-btn sm-btn-outline" onClick={() => void exportStudentsCsv(false)}>
+          <button
+            type="button"
+            className="sm-btn sm-btn-outline"
+            disabled={loading || exportingCsv !== null}
+            aria-busy={exportingCsv === 'all'}
+            onClick={() => void exportStudentsCsv(false)}
+          >
             <Download size={15} />
-            <span>Export CSV</span>
+            <span>{exportingCsv === 'all' ? 'Exporting…' : 'Export CSV'}</span>
           </button>
           <button type="button" className="sm-btn sm-btn-outline" onClick={() => void refreshAll()}>
             <RefreshCw size={15} />
@@ -1183,8 +1203,14 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
                 Update Status
               </button>
             </div>
-            <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" onClick={() => void exportStudentsCsv(true)}>
-              <Download size={13} /> Export Selected
+            <button
+              type="button"
+              className="sm-btn sm-btn-outline sm-btn-sm"
+              disabled={bulkBusy || exportingCsv !== null}
+              aria-busy={exportingCsv === 'selected'}
+              onClick={() => void exportStudentsCsv(true)}
+            >
+              <Download size={13} /> {exportingCsv === 'selected' ? 'Exporting…' : 'Export Selected'}
             </button>
             {canManage && (
               <button type="button" className="sm-btn sm-btn-danger-outline sm-btn-sm" disabled={bulkBusy} onClick={() => void runBulkArchive()}>
@@ -1429,7 +1455,7 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
                     : 'No student records yet. Click "+ Add Student" to register your first student.'
                 }
               />
-              {hasActiveFilters && (
+              {hasActiveFilters ? (
                 <button
                   type="button"
                   className="sm-btn sm-btn-outline"
@@ -1437,6 +1463,16 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
                 >
                   Clear filters
                 </button>
+              ) : (
+                canManage && (
+                  <button
+                    type="button"
+                    className="sm-btn sm-btn-primary"
+                    onClick={() => setModal('create')}
+                  >
+                    <Plus size={14} /> Add Student
+                  </button>
+                )
               )}
             </div>
           )}
@@ -1474,7 +1510,9 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
       </section>
 
       {drawerDetail && (
-        <StudentDetailsDrawer
+        <DashboardErrorBoundary resetKey={drawerDetail.student.id} title="Student details drawer failed to render.">
+          <Suspense fallback={<Loading label="Loading student details…" />}>
+            <StudentDetailsDrawer
           detail={drawerDetail}
           apiMode={apiMode}
           canManage={canManage}
@@ -1500,6 +1538,8 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
           onNotify={toast}
           onError={setError}
         />
+          </Suspense>
+        </DashboardErrorBoundary>
       )}
       </div>
 
@@ -1686,6 +1726,7 @@ function AddStudentModal({
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
+    if (saving) return
     setSaving(true)
     setError(null)
     try {
@@ -1852,6 +1893,7 @@ function CallOutcomeModal({
   const [retryNote, setRetryNote] = useState<string | null>(null)
 
   async function submit() {
+    if (saving) return
     setSaving(true)
     setError(null)
     try {
@@ -2012,6 +2054,7 @@ function AddPreferenceModal({
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
+    if (saving) return
     setSaving(true)
     setError(null)
     try {
@@ -2372,6 +2415,7 @@ function RejectStudentModal({
   const [error, setError] = useState<string | null>(null)
 
   async function submit() {
+    if (saving) return
     setSaving(true)
     setError(null)
     try {

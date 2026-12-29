@@ -366,6 +366,16 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}) {
 
     // Workspace snapshot
     if (path.startsWith('/v1/workspaces/')) {
+      if (method === 'PUT') {
+        if (!['owner', 'admin'].includes(activeAccount?.role ?? '')) {
+          return route.fulfill({
+            status: 403,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: 'Forbidden' }),
+          })
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) })
+      }
       const requestedOrgId = decodeURIComponent(path.replace('/v1/workspaces/', ''))
       const betaMode = requestedOrgId === 'org-beta'
       const workspaceLead = betaMode
@@ -431,6 +441,13 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}) {
     }
 
     if (path === '/v1/team') {
+      if (!['owner', 'admin'].includes(activeAccount?.role ?? '')) {
+        return route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Forbidden' }),
+        })
+      }
       const members = isBeta
         ? [{ id: 'c-beta-1', organizationId: 'org-beta', name: 'Meera Iyer', email: 'meera@beta.edu', active: true, created: '2026-10-05' }]
         : [

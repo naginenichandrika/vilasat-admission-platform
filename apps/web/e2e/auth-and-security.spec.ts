@@ -164,4 +164,30 @@ test.describe('Phase 2 Auth, Security & Role Isolation E2E', () => {
     await expect(page.getByText('Rohan Beta Applicant')).toBeVisible()
     await expect(page.getByText('Alpha Student 01')).toHaveCount(0)
   })
+
+  test('13. admission_manager skips GET /v1/team & PUT /v1/workspaces autosave without 403/save-failure toasts', async ({ page }) => {
+    const forbiddenCalls: string[] = []
+    await installMockApi(page, { initialUserEmail: 'manager@alpha.edu' })
+    page.on('request', (req) => {
+      const url = new URL(req.url())
+      if (url.pathname === '/v1/team' || (url.pathname.startsWith('/v1/workspaces/') && req.method() === 'PUT')) {
+        forbiddenCalls.push(`${req.method()} ${url.pathname}`)
+      }
+    })
+
+    await page.goto('/#/overview')
+    await expect(page.getByText(/welcome, vikram nair/i)).toBeVisible()
+    await expect(page.locator('button.profile-button')).toContainText(/admission manager/i)
+
+    // Navigate to Compliance and mutate local workspace state to exercise the 350ms autosave timer
+    await page.locator('aside.sidebar').getByRole('button', { name: /^compliance$/i }).click()
+    await page.getByRole('switch', { name: /require documented consent/i }).click()
+    await page.waitForTimeout(500)
+    await page.reload()
+    await expect(page.getByRole('heading', { name: /compliance center/i })).toBeVisible()
+    await expect(page.locator('button.profile-button')).toContainText(/admission manager/i)
+
+    expect(forbiddenCalls).toEqual([])
+    await expect(page.locator('[role="status"], [role="alert"]').filter({ hasText: /403|forbidden|save failed/i })).toHaveCount(0)
+  })
 })

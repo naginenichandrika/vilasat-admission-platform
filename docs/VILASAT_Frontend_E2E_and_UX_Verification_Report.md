@@ -70,12 +70,12 @@ Playwright configuration (`apps/web/playwright.config.ts`) starts two Vite dev s
  ✓ src/pages/__tests__/CampaignsPage.test.tsx (3 tests)
  ✓ src/pages/__tests__/AppNavigation.test.tsx (3 tests)
  ✓ src/pages/__tests__/SchedulePage.test.tsx (8 tests)
- ✓ src/pages/__tests__/StudentsPage.test.tsx (15 tests)
+ ✓ src/pages/__tests__/StudentsPage.test.tsx (16 tests)
  ✓ src/pages/__tests__/CollegesPage.test.tsx (5 tests)
 
  Test Files  7 passed (7)
-      Tests  51 passed (51)
-   Duration  16.60s
+      Tests  52 passed (52)
+   Duration  15.38s
 ```
 
 ---
@@ -188,7 +188,7 @@ Checked local workspace and runtime availability for live backend verification p
 ## 11. CSV Verification Evidence
 
 Verified across both Playwright Chromium downloads (`download.path()`) and Vitest (`Blob` inspection):
-- **Students `Export CSV`:** Paginates `/v1/students?q=...&status=...&limit=100&offset=...` across multiple API pages (`24` synthetic rows in batches of `10`), disables button with `"Exporting…"` (`aria-busy="true"`), guards against duplicate clicks via `exportLockRef`, writes `vilasat-students-YYYY-MM-DD.csv` (`25` CSV lines = 1 header + 24 rows), and renders `role="alert"` without false success toast on HTTP 500 failure.
+- **Students `Export CSV`:** Paginates `/v1/students?q=...&status=...&limit=100&offset=...` across multiple API pages (`24` synthetic rows in batches of `10`), disables button with `"Exporting…"` (`aria-busy="true"`), guards against duplicate clicks via `exportLockRef`, writes `vilasat-students-YYYY-MM-DD.csv` (`25` CSV lines = 1 header + 24 rows), displays `"No student records match the current selection to export."` when 0 rows match without creating a Blob (`StudentsPage.test.tsx`), and renders `role="alert"` without false success toast on HTTP 500 failure.
 - **Students `Export Selected`:** Exports only checked student rows (`2` selected -> `3` CSV lines) to `vilasat-students-selected-YYYY-MM-DD.csv`.
 - **Performance `Export CSV`:** Visible/enabled only when `canManage=true` (Owner & Admission Manager; hidden for Counsellor), exports `vilasat-performance-YYYY-MM-DD-to-YYYY-MM-DD.csv` (`5` lines covering Summary KPIs, Counsellor rows, and Campaign rows), disables when empty, and reports errors cleanly (`PerformancePage.test.tsx`).
 - **Colleges `Export CSV`:** Disabled when empty/loading, duplicate-click protected via `exportLockRef`, downloads `vilasat-colleges-courses-YYYY-MM-DD.csv`, and surfaces `role="alert"` on Blob errors (`CollegesPage.test.tsx`).
@@ -202,7 +202,7 @@ Verified in `AppNavigation.test.tsx` (Vitest) and `auth-and-security.spec.ts` (P
 - `platform_admin` sessions are rejected with `role="alert"` (`Platform administrator accounts are not permitted in this workspace.`) both on `/v1/auth/login` and `/v1/auth/me` session restore (plus Demo `superadmin@vilasat.ai`).
 - Billing/subscription and platform-admin routes (`#/plans`, `#/usage`, `#/subscription`, `#/payments`, `#/revenue`, `#/organizations`, `#/platform-analytics`, `#/operations`) have zero sidebar nav entries and redirect to `#/overview`.
 - `admission_manager` maps to `Admin` workspace permissions (`canManage=true`) and displays `Admission manager` in the profile footer.
-- `counselor` hides admin nav/routes (`Colleges`, `Campaigns`, `Schedule`, `Integrations`, `Team`, `Settings`), restricts Performance to `Personal Scope` without `Export CSV`, and restricts Students to assigned leads without `Add Student`.
+- `counselor` hides admin nav/routes (`Colleges`, `Campaigns`, `Schedule`, `Integrations`, `Team`, `Settings`), restricts Performance to `Personal Scope` without `Export CSV`, and in `StudentsPage` (`canManage={false}`) hides `Add Student`, `Reset Data`, bulk `Assign` / `Archive`, and row-menu `Assign Counsellor` / `Archive Record` while preserving `Export CSV` and `Export Selected` (`StudentsPage.test.tsx` + `auth-and-security.spec.ts`).
 - Switching between `org-alpha` and `org-beta` isolates workspaces, team lists, and student records with no cross-tenant leakage.
 
 ---

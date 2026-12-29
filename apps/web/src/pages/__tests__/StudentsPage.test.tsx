@@ -593,4 +593,41 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/export stream interrupted/i)
     expect(screen.queryByText(/student csv exported from the server/i)).not.toBeInTheDocument()
   })
+
+  it('shows validation alert when exporting empty student results and enforces canManage=false Counsellor restrictions', async () => {
+    localResetStudents()
+    const createObjectURLSpy = vi.fn(() => 'blob:mock-counsellor-csv')
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, writable: true, value: createObjectURLSpy })
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, writable: true, value: vi.fn() })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+    render(<StudentsPage apiMode={false} canManage={false} />)
+    const sample = localListStudents({ q: '', status: 'all', limit: 20, offset: 0 }).students[0]
+    expect(await screen.findByText(sample.fullName)).toBeInTheDocument()
+
+    // Counsellor (canManage=false) cannot see admin-only controls
+    expect(screen.queryByRole('button', { name: /add student/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /reset data/i })).not.toBeInTheDocument()
+
+    // Bulk action bar hides Assign and Archive for Counsellor while keeping Export Selected
+    fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`select ${sample.fullName}`, 'i') }))
+    const bulkBar = await screen.findByRole('region', { name: /bulk student actions/i })
+    expect(within(bulkBar).queryByRole('button', { name: /^assign$/i })).not.toBeInTheDocument()
+    expect(within(bulkBar).queryByRole('button', { name: /^archive$/i })).not.toBeInTheDocument()
+    expect(within(bulkBar).getByRole('button', { name: /^export selected$/i })).toBeEnabled()
+
+    // Row actions dropdown hides Assign Counsellor and Archive Record
+    fireEvent.click(screen.getByLabelText(new RegExp(`actions for ${sample.fullName}`, 'i')))
+    expect(screen.queryByRole('menuitem', { name: /assign counsellor/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /archive record/i })).not.toBeInTheDocument()
+
+    // Search returning 0 rows -> clicking Export CSV reports empty-selection alert without Blob creation
+    fireEvent.change(screen.getByLabelText(/search students by name, phone, email, or counsellor/i), {
+      target: { value: 'nonexistent-student-xyz' },
+    })
+    expect(await screen.findByText(/no matching students found/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^export csv$/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/no student records match the current selection to export/i)
+    expect(createObjectURLSpy).not.toHaveBeenCalled()
+  })
 })

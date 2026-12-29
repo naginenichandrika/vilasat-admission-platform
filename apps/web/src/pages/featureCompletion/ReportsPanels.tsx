@@ -354,7 +354,7 @@ export function ReportsPanels({ apiMode, canManage }: { apiMode: boolean; canMan
               {reasons.total} rejection{reasons.total === 1 ? '' : 's'} in range · {reasons.confirmed} confirmed by counsellors ·{' '}
               {reasons.suggested} suggested from transcripts
             </p>
-            {reasons.reasons.length === 0 ? (
+            {(reasons.reasons ?? []).length === 0 ? (
               <p className="muted" style={{ fontSize: 13 }}>No rejection reasons recorded in this range.</p>
             ) : (
               <div className="table-wrap">
@@ -363,7 +363,7 @@ export function ReportsPanels({ apiMode, canManage }: { apiMode: boolean; canMan
                     <tr><th>Reason</th><th>Total</th><th>Confirmed</th><th>Suggested</th><th>Share</th></tr>
                   </thead>
                   <tbody>
-                    {reasons.reasons.map((row) => (
+                    {(reasons.reasons ?? []).map((row) => (
                       <tr key={row.reason}>
                         <td><strong>{row.reason}</strong></td>
                         <td>{row.count}</td>

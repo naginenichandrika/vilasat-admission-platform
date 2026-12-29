@@ -1391,6 +1391,7 @@ export function CollegesPage({ apiMode, canManage }: { apiMode: boolean; canMana
           isCompared={compareIds.includes(selectedCollege.id)}
           onToggleCompare={() => toggleCompare(selectedCollege.id)}
           onClose={() => setSelectedCollege(null)}
+          hasOuterModalOpen={Boolean(formMode || deleteTarget || showCompareModal)}
           onEdit={() => void openEdit(selectedCollege)}
           onDelete={() => setDeleteTarget(selectedCollege)}
           onToggleStatus={() => void toggleStatus(selectedCollege)}
@@ -1504,6 +1505,7 @@ function CollegeDetailsPanel({
   isCompared,
   onToggleCompare,
   onClose,
+  hasOuterModalOpen = false,
   onEdit,
   onDelete,
   onToggleStatus,
@@ -1519,6 +1521,7 @@ function CollegeDetailsPanel({
   isCompared: boolean
   onToggleCompare: () => void
   onClose: () => void
+  hasOuterModalOpen?: boolean
   onEdit: () => void
   onDelete: () => void
   onToggleStatus: () => void
@@ -1547,11 +1550,11 @@ function CollegeDetailsPanel({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !courseModalState) onClose()
+      if (event.key === 'Escape' && !courseModalState && !hasOuterModalOpen) onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose, courseModalState])
+  }, [onClose, courseModalState, hasOuterModalOpen])
 
   async function handleDeleteCourse(course: CollegeView['courses'][number]) {
     if (!window.confirm(`Delete course "${course.name}" from ${college.name}?`)) return

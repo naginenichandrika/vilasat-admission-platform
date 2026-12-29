@@ -104,7 +104,7 @@ describe('IntegrationsPage Final QA Suite', () => {
 
     // Error state on refresh + Try again recovery
     failRequest = true
-    fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
+    fireEvent.click(screen.getAllByRole('button', { name: /^refresh$/i })[0])
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Integrations service down')
 

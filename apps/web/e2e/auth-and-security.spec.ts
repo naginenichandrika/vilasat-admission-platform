@@ -139,7 +139,7 @@ test.describe('Phase 2 Auth, Security & Role Isolation E2E', () => {
     await page.locator('aside.sidebar').getByRole('button', { name: /^performance$/i }).click()
     await expect(page.getByTestId('performance-dashboard')).toBeVisible()
     await expect(page.getByText(/personal scope/i)).toBeVisible()
-    await expect(page.getByTestId('pf-export-csv')).toHaveCount(0)
+    await expect(page.getByTestId('pf-header-export')).toHaveCount(0)
   })
 
   test('12. enforces organization data isolation across tenant logins', async ({ page }) => {

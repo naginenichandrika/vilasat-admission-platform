@@ -1,19 +1,21 @@
 # VILASAT Admission Assistant – Frontend E2E & UX Verification Report
 
-- **Repository:** `naginenichandrika/vilasat-admission-platform`
-- **Source Branch:** `team/chandrika-e2e-ux` (safety backup at `backup/chandrika-e2e-ux-eb026f1`)
-- **Required Target Branch:** `feat/missing-features-completion` *(pending upstream repository URL — see Section 10)*
-- **Verification Scope:** Frontend only (`apps/web`); backend files untouched
+- **Fork Repository (`origin`):** `https://github.com/naginenichandrika/vilasat-admission-platform.git`
+- **Upstream Repository (`upstream`):** `https://github.com/Vilasatai/vilasat-admission-platform.git`
+- **Source Branch:** `team/chandrika-e2e-ux`
+- **Target Base Branch:** `upstream/feat/missing-features-completion` (`2b7a99d` — `test: harden feature smoke QA and report results`)
+- **Safety Backups Preserved Locally:** `backup/chandrika-e2e-ux-eb026f1`, `backup/chandrika-e2e-ux-pre-rebase`
+- **Verification Scope:** Frontend only (`apps/web`); `apps/api/` backend source and database schemas untouched
 
 ---
 
 ## 1. Scope of Work
 
-Completed end-to-end Playwright E2E setup, functional security/permission enforcement, CSV export hardening, responsive UX verification across 5 viewports and 5 dashboards, Vitest regression tests, production build validation, and repository cleanup excluding binary report artifacts:
+Rebased `team/chandrika-e2e-ux` onto `upstream/feat/missing-features-completion` (`2b7a99d`), preserving all upstream `featureCompletion` modules (`ErrorBoundary`, `NotificationsBell`, `ReportsPanels`, `ReassignmentsPanel`, `IntegrationsExtendedPanels`, `CampaignInterestPanel`, `/v1/students/export`, `/v1/reports/export`, `/v1/auth/registration-status`) alongside all frontend E2E, security, UX, responsive, and bug-fix enhancements:
 
 - **Dashboards Verified:** Students, Performance, Working Hours / Schedule, Colleges, Campaigns, plus Integrations smoke & cross-dashboard lazy navigation.
-- **Auth & Role Security:** `VITE_ENABLE_REGISTRATION` feature flag gating, blocking of Plans/Usage/Subscription/Billing and Platform-Admin routes/navigation, rejection of `platform_admin` sessions on both `/v1/auth/login` and `/v1/auth/me`, Counsellor permission restrictions, `admission_manager` role label alignment, and multi-organization tenant isolation.
-- **Error Resilience & Exports:** `DashboardErrorBoundary` lazy route isolation & recovery, `SchedulePage` `/v1/me/access` optional-field crash guard, paginated Students `Export CSV` + `Export Selected`, Performance `Export CSV` (`canManage`-gated), and Colleges `Export CSV` loading/disabled/error/duplicate-click hardening.
+- **Auth & Role Security:** `VITE_ENABLE_REGISTRATION` + `/v1/auth/registration-status` feature flag gating, blocking of Plans/Usage/Subscription/Billing and Platform-Admin routes/navigation, rejection of `platform_admin` sessions on both `/v1/auth/login` and `/v1/auth/me`, Counsellor permission restrictions, `admission_manager` role label alignment, Demo sign-out session clearing + `/login` redirect (`SIGNED_OUT_KEY`), and multi-organization tenant isolation.
+- **Error Resilience, Layering & Exports:** `ErrorBoundary` lazy route isolation & recovery, `SchedulePage` `/v1/me/access` optional-field crash guard + API-mode delete/revert guard, `CollegesPage` `hasOuterModalOpen` Escape layering fix, `StudentProfileView` Full Name validation & draft preservation + flexbox `College Preferences` layout fix, `IntegrationsPage` + `SchedulePage` Demo Mode availability & Pending Queue connection, server API CSV exports (`/v1/students/export`, `/v1/reports/export`), and `Export Selected` / Colleges CSV hardening.
 
 ---
 
@@ -29,7 +31,7 @@ npx.cmd playwright install chromium
 Configure environment variables (see `apps/web/.env.example`):
 
 - `VITE_API_BASE_URL` — Leave empty for local Demo Mode, or set to API origin (e.g., `http://localhost:8080`) for API mode.
-- `VITE_ENABLE_REGISTRATION` — Set `'true'` to display self-service organization registration on the Login screen; defaults to disabled (`'false'`).
+- `VITE_ENABLE_REGISTRATION` — Set `'true'` or `'false'` to override server `/v1/auth/registration-status` during local development/testing.
 
 ---
 
@@ -61,21 +63,27 @@ Playwright configuration (`apps/web/playwright.config.ts`) starts two Vite dev s
 
 ## 5. Actual Unit / Component Test Output (`npm.cmd test`)
 
+Executed after the final post-rebase edits (`11/11` test files, `89/89` tests passed):
+
 ```text
 > vilasat-admission-assistant@0.0.0 test
 > vitest run
 
- ✓ src/pages/__tests__/PerformancePage.test.tsx (4 tests)
- ✓ src/pages/__tests__/IntegrationsPage.test.tsx (13 tests)
- ✓ src/pages/__tests__/CampaignsPage.test.tsx (3 tests)
- ✓ src/pages/__tests__/AppNavigation.test.tsx (3 tests)
- ✓ src/pages/__tests__/SchedulePage.test.tsx (8 tests)
- ✓ src/pages/__tests__/StudentsPage.test.tsx (16 tests)
- ✓ src/pages/__tests__/CollegesPage.test.tsx (5 tests)
+ ✓ src/pages/__tests__/PerformancePage.test.tsx (4 tests) 2854ms
+ ✓ src/__tests__/App.test.tsx (10 tests) 3276ms
+ ✓ src/pages/__tests__/IntegrationsPage.test.tsx (13 tests) 3231ms
+ ✓ src/pages/__tests__/AppNavigation.test.tsx (3 tests) 4463ms
+ ✓ src/pages/__tests__/SchedulePage.test.tsx (8 tests) 6152ms
+ ✓ src/pages/__tests__/StudentsPage.test.tsx (15 tests) 7356ms
+ ✓ src/__tests__/common.test.tsx (6 tests) 151ms
+ ✓ src/components/__tests__/ErrorBoundary.test.tsx (3 tests) 297ms
+ ✓ src/pages/featureCompletion/__tests__/featureCompletionModel.test.ts (13 tests) 158ms
+ ✓ src/pages/featureCompletion/__tests__/panels.test.tsx (9 tests) 1702ms
+ ✓ src/pages/__tests__/CollegesPage.test.tsx (5 tests) 10960ms
 
- Test Files  7 passed (7)
-      Tests  52 passed (52)
-   Duration  15.38s
+ Test Files  11 passed (11)
+      Tests  89 passed (89)
+   Duration  16.87s
 ```
 
 ---
@@ -88,33 +96,35 @@ Playwright configuration (`apps/web/playwright.config.ts`) starts two Vite dev s
 
 vite v8.3.5 building client environment for production...
 transforming...
-✓ 2234 modules transformed.
+✓ 2243 modules transformed.
 rendering chunks...
 computing gzip size...
 dist/index.html                                 0.81 kB │ gzip:  0.41 kB
-dist/assets/index-Ck5hsJRb.css                 99.90 kB │ gzip: 18.37 kB
+dist/assets/index-DbX_Loc0.css                 98.94 kB │ gzip: 18.16 kB
 dist/assets/rolldown-runtime-WkwZ5CU-.js        0.59 kB │ gzip:  0.36 kB
-dist/assets/scheduleLocalStore-C57iMola.js      3.70 kB │ gzip:  1.48 kB
-dist/assets/vendor-icons-jmE1FDB_.js           23.57 kB │ gzip:  8.16 kB
-dist/assets/collegesLocalStore-CDELJ0Hp.js     28.88 kB │ gzip:  6.90 kB
-dist/assets/CampaignsPage-Dg3V53Xc.js          29.98 kB │ gzip:  6.84 kB
-dist/assets/SchedulePage-BqlBx9cv.js           30.73 kB │ gzip:  7.69 kB
-dist/assets/StudentDetailsDrawer-BtSmrsZA.js   33.15 kB │ gzip:  7.75 kB
-dist/assets/studentsLocalStore-D_ktgEbQ.js     34.54 kB │ gzip:  9.57 kB
-dist/assets/PerformancePage-BfiviFT0.js        36.85 kB │ gzip:  9.35 kB
-dist/assets/IntegrationsPage-BZTO9eqG.js       40.13 kB │ gzip: 10.99 kB
-dist/assets/StudentsPage-DaEa3o_t.js           49.89 kB │ gzip: 12.36 kB
-dist/assets/StudentProfileView-C-R-k9Hp.js     56.50 kB │ gzip: 11.74 kB
-dist/assets/CollegesPage-T75O07DL.js           61.26 kB │ gzip: 13.84 kB
-dist/assets/index-CaMUUnA1.js                 119.27 kB │ gzip: 31.65 kB
+dist/assets/scheduleLocalStore-XodU28tz.js      3.85 kB │ gzip:  1.53 kB
+dist/assets/vendor-icons-DcRvQN4j.js           26.74 kB │ gzip:  9.03 kB
+dist/assets/collegesLocalStore-47OaDo2j.js     29.72 kB │ gzip:  7.04 kB
+dist/assets/StudentDetailsDrawer-BnaufSyq.js   33.15 kB │ gzip:  7.76 kB
+dist/assets/studentsLocalStore-CfdqbkAM.js     34.36 kB │ gzip:  9.53 kB
+dist/assets/SchedulePage-Bgks32Pb.js           34.78 kB │ gzip:  8.68 kB
+dist/assets/CampaignsPage-Bmg-HIZY.js          39.10 kB │ gzip:  9.28 kB
+dist/assets/PerformancePage-CjJ_bt1i.js        54.67 kB │ gzip: 13.30 kB
+dist/assets/IntegrationsPage-DiTh4GLp.js       54.90 kB │ gzip: 14.28 kB
+dist/assets/StudentsPage-BxtvJCY8.js           56.00 kB │ gzip: 14.03 kB
+dist/assets/CollegesPage-XXxXd8HB.js           68.98 kB │ gzip: 15.40 kB
+dist/assets/StudentProfileView-C6R94Haw.js     71.09 kB │ gzip: 15.18 kB
+dist/assets/index-7jAqrj08.js                 135.77 kB │ gzip: 36.31 kB
 dist/assets/vendor-react-cgomCATi.js          139.81 kB │ gzip: 45.32 kB
 
-✓ built in 2.42s
+✓ built in 1.79s
 ```
 
 ---
 
 ## 7. Actual E2E Output (`npm.cmd run test:e2e`)
+
+Executed against the post-rebase code (`20/20` tests passed):
 
 ```text
 > vilasat-admission-assistant@0.0.0 test:e2e
@@ -122,28 +132,28 @@ dist/assets/vendor-react-cgomCATi.js          139.81 kB │ gzip: 45.32 kB
 
 Running 20 tests using 1 worker
 
-  ok  1 [chromium] › e2e\auth-and-security.spec.ts:11:3 › 1. login, session persistence on reload, and logout redirect (2.2s)
-  ok  2 [chromium] › e2e\auth-and-security.spec.ts:32:3 › 2. registration is hidden when disabled and enabled/functional when flag is true (2.6s)
-  ok  3 [chromium] › e2e\auth-and-security.spec.ts:63:3 › 8 & 9. Plans, Usage, Subscription, Billing, and Platform-Admin routes & nav are inaccessible (1.7s)
-  ok  4 [chromium] › e2e\auth-and-security.spec.ts:99:3 › 10. rejects platform_admin sessions on both /v1/auth/login and /v1/auth/me (1.2s)
-  ok  5 [chromium] › e2e\auth-and-security.spec.ts:115:3 › 11. enforces Counsellor permission restrictions across nav, routes, Students, and Performance (1.6s)
-  ok  6 [chromium] › e2e\auth-and-security.spec.ts:145:3 › 12. enforces organization data isolation across tenant logins (1.9s)
-  ok  7 [chromium] › e2e\navigation-and-boundary.spec.ts:5:3 › 14. navigates cleanly across all lazy-loaded dashboards without runtime errors (2.3s)
-  ok  8 [chromium] › e2e\navigation-and-boundary.spec.ts:50:3 › 13. DashboardErrorBoundary catches lazy chunk failure, keeps app shell interactive, and resets on navigation (1.3s)
-  ok  9 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › responsive matrix (375px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.6s)
-  ok  10 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › responsive matrix (400px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
-  ok  11 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › responsive matrix (768px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.4s)
-  ok  12 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › responsive matrix (1024px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.4s)
-  ok  13 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › responsive matrix (1440px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
-  ok  14 [chromium] › e2e\responsive-and-ux.spec.ts:99:3 › dialogs & drawers fit mobile (375px) & desktop (1440px) viewports and support Escape / keyboard navigation (2.8s)
-  ok  15 [chromium] › e2e\responsive-and-ux.spec.ts:160:3 › verifies Loading, Empty, Error, and Retry recovery across Students, Performance, Schedule, Colleges, and Campaigns (1.6s)
-  ok  16 [chromium] › e2e\responsive-and-ux.spec.ts:286:3 › verifies CSV export duplicate-click protection, disabled/busy state, and Colleges CSV download (1.8s)
-  ok  17 [chromium] › e2e\smoke.spec.ts:4:3 › launches in API mode with mocked provider and renders login page cleanly (1.1s)
-  ok  18 [chromium] › e2e\students-and-performance.spec.ts:17:3 › 3. filters Students by search query, status tabs, course, city, counsellor, and clears filters (2.1s)
-  ok  19 [chromium] › e2e\students-and-performance.spec.ts:45:3 › 4, 5 & 6. Students Export CSV paginates full API dataset, Export Selected exports chosen rows, and verifies downloaded CSVs (1.7s)
-  ok  20 [chromium] › e2e\students-and-performance.spec.ts:131:3 › 7 & 6. Performance CSV export succeeds for Owner and Admission Manager and verifies CSV contents (1.5s)
+  ok  1 [chromium] › e2e\auth-and-security.spec.ts:11:3 › Phase 2 Auth, Security & Role Isolation E2E › 1. login, session persistence on reload, and logout redirect (2.0s)
+  ok  2 [chromium] › e2e\auth-and-security.spec.ts:32:3 › Phase 2 Auth, Security & Role Isolation E2E › 2. registration is hidden when disabled and enabled/functional when flag is true (1.4s)
+  ok  3 [chromium] › e2e\auth-and-security.spec.ts:63:3 › Phase 2 Auth, Security & Role Isolation E2E › 8 & 9. Plans, Usage, Subscription, Billing, and Platform-Admin routes & nav are inaccessible (949ms)
+  ok  4 [chromium] › e2e\auth-and-security.spec.ts:99:3 › Phase 2 Auth, Security & Role Isolation E2E › 10. rejects platform_admin sessions on both /v1/auth/login and /v1/auth/me (947ms)
+  ok  5 [chromium] › e2e\auth-and-security.spec.ts:115:3 › Phase 2 Auth, Security & Role Isolation E2E › 11. enforces Counsellor permission restrictions across nav, routes, Students, and Performance (1.2s)
+  ok  6 [chromium] › e2e\auth-and-security.spec.ts:145:3 › Phase 2 Auth, Security & Role Isolation E2E › 12. enforces organization data isolation across tenant logins (1.4s)
+  ok  7 [chromium] › e2e\navigation-and-boundary.spec.ts:5:3 › Phase 2 Lazy Navigation & Error Boundary E2E › 14. navigates cleanly across all lazy-loaded dashboards without runtime errors (1.8s)
+  ok  8 [chromium] › e2e\navigation-and-boundary.spec.ts:50:3 › Phase 2 Lazy Navigation & Error Boundary E2E › 13. DashboardErrorBoundary catches lazy chunk failure, keeps app shell interactive, and resets on navigation (1.0s)
+  ok  9 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › Phase 3 Responsive & UX Verification › responsive matrix (375px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
+  ok  10 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › Phase 3 Responsive & UX Verification › responsive matrix (400px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.4s)
+  ok  11 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › Phase 3 Responsive & UX Verification › responsive matrix (768px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
+  ok  12 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › Phase 3 Responsive & UX Verification › responsive matrix (1024px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
+  ok  13 [chromium] › e2e\responsive-and-ux.spec.ts:71:5 › Phase 3 Responsive & UX Verification › responsive matrix (1440px): all 5 dashboards have zero page overflow, accessible controls, and clean layout (1.5s)
+  ok  14 [chromium] › e2e\responsive-and-ux.spec.ts:99:3 › Phase 3 Responsive & UX Verification › dialogs & drawers fit mobile (375px) & desktop (1440px) viewports and support Escape / keyboard navigation (2.7s)
+  ok  15 [chromium] › e2e\responsive-and-ux.spec.ts:160:3 › Phase 3 Responsive & UX Verification › verifies Loading, Empty, Error, and Retry recovery across Students, Performance, Schedule, Colleges, and Campaigns (1.9s)
+  ok  16 [chromium] › e2e\responsive-and-ux.spec.ts:286:3 › Phase 3 Responsive & UX Verification › verifies CSV export duplicate-click protection, disabled/busy state, and Colleges CSV download (1.5s)
+  ok  17 [chromium] › e2e\smoke.spec.ts:4:3 › Phase 1 Smoke: Application Launch & Login Page › launches in API mode with mocked provider and renders login page cleanly (795ms)
+  ok  18 [chromium] › e2e\students-and-performance.spec.ts:17:3 › Phase 2 Students Filters & CSV Exports + Performance CSV Export › 3. filters Students by search query, status tabs, course, city, counsellor, and clears filters (2.2s)
+  ok  19 [chromium] › e2e\students-and-performance.spec.ts:45:3 › Phase 2 Students Filters & CSV Exports + Performance CSV Export › 4, 5 & 6. Students Export CSV calls /v1/students/export, Export Selected passes selected IDs, and verifies downloaded CSVs (1.6s)
+  ok  20 [chromium] › e2e\students-and-performance.spec.ts:128:3 › Phase 2 Students Filters & CSV Exports + Performance CSV Export › 7 & 6. Performance CSV export succeeds for Owner and Admission Manager and verifies CSV contents (1.6s)
 
-  20 passed (38.6s)
+  20 passed (34.1s)
 ```
 
 ---
@@ -152,10 +162,11 @@ Running 20 tests using 1 worker
 
 Tested in `apps/web/e2e/responsive-and-ux.spec.ts` across **5 viewports** (`375px`, `400px`, `768px`, `1024px`, `1440px`) on all **5 dashboards** (**Students**, **Performance**, **Working Hours / Schedule**, **Colleges**, **Campaigns**):
 
-- **Overflow checks:** Verified `document.documentElement.scrollWidth <= window.innerWidth + 1` at every width/dashboard pair. Fixed two real CSS overflow bugs caught during testing:
-  1. Performance `375px` (`388px` overflow from date inputs / filter groups) in `apps/web/src/style.css`.
-  2. Campaigns `400px`–`1024px` (`893px`–`1069px` overflow from `.cp-feature-card` and `.cp-insights-grid` lacking `min-width: 0; max-width: 100%`) in `apps/web/src/style.css`.
-- **Dialogs & keyboard navigation:** Verified modal/drawer bounding boxes fit viewport width (`375px` & `1440px`), keyboard `Enter` opens `StudentDetailsDrawer` (`role="dialog"`, `aria-modal="true"` on mobile widths `<= 1180px`), `Escape` closes drawers/dialogs cleanly, and zero visible form inputs/selects/textareas lacked accessible labels.
+- **Overflow checks:** Verified `document.documentElement.scrollWidth <= window.innerWidth + 1` at every width/dashboard pair. Fixed real CSS overflow issues caught during testing in `apps/web/src/style.css`:
+  1. Performance `375px` (`388px` overflow from date inputs / filter groups) and `768px` tablet (`773px` overflow from `.topbar` / `.top-actions` button wrapping alongside `NotificationsBell` and `.pf-date-range`).
+  2. Campaigns `400px`–`1024px` (`893px`–`1069px` overflow from `.cp-feature-card` and `.cp-insights-grid`).
+  3. Students `College Preferences` `.sp-add-college-bar` flexbox wrapping so `+ Add` never clips.
+- **Dialogs & keyboard navigation:** Verified modal/drawer bounding boxes fit viewport width (`375px` & `1440px`), keyboard `Enter` opens `StudentDetailsDrawer` (`role="dialog"`, `aria-modal="true"` on mobile widths `<= 1180px`), `Escape` closes drawers/dialogs cleanly (`CollegesPage` `hasOuterModalOpen` preserves open drawer when closing nested modals), and zero visible form inputs/selects/textareas lacked accessible labels.
 
 ---
 
@@ -163,124 +174,79 @@ Tested in `apps/web/e2e/responsive-and-ux.spec.ts` across **5 viewports** (`375p
 
 All Playwright tests run in `API_MODE` (`VITE_API_BASE_URL=http://127.0.0.1:8080`) with deterministic route interception in `apps/web/e2e/fixtures/mockApi.ts`:
 
-- Auth/session: `/v1/auth/me`, `/v1/auth/login`, `/v1/auth/logout`, `/v1/auth/register`, `/v1/auth/verify-registration`
-- Workspace & tenant endpoints: `/v1/workspaces/:orgId`, `/v1/team`, `/v1/assignable-counsellors`, `/v1/colleges`, `/v1/colleges/:id`, `/v1/integrations/status`, `/v1/integrations`
-- Students, Performance, Working Hours: `/v1/students`, `/v1/students/:id`, `/api/performance`, `/v1/settings`, `/v1/team/schedules`, `/v1/me/access`
+- Auth/session & notifications: `/v1/auth/registration-status`, `/v1/auth/me`, `/v1/auth/login`, `/v1/auth/logout`, `/v1/auth/register`, `/v1/auth/verify-registration`, `/v1/notifications`
+- Workspace & tenant endpoints: `/v1/workspaces/:orgId`, `/v1/team`, `/v1/assignable-counsellors`, `/v1/colleges`, `/v1/colleges/:id`, `/v1/integrations/status`, `/v1/integrations`, `/v1/integrations/crm/jobs`, `/v1/whatsapp/templates`, `/v1/campaigns`
+- Students, Performance, Reports & Working Hours: `/v1/students`, `/v1/students/export`, `/v1/students/import/jobs`, `/v1/students/:id`, `/api/performance`, `/v1/reports/export`, `/v1/reports/daily`, `/v1/reports/hourly`, `/v1/reports/reasons`, `/v1/reports/review-queue`, `/v1/reassignments`, `/v1/settings`, `/v1/team/schedules`, `/v1/me/access`
 
-Because these are Playwright browser route mocks against synthetic QA fixtures, they validate frontend HTTP request parameters, pagination loops, response parsing, CSV generation, UI states, and error recovery, **not live PostgreSQL/Redis persistence**.
+Because these are Playwright browser route mocks against synthetic QA fixtures, they validate frontend HTTP request parameters, download header parsing (`Content-Disposition`), response handling, UI states, and error recovery, **not live PostgreSQL/Redis persistence**.
 
 ---
 
 ## 10. Separate Live API-Mode Verification Status (**BLOCKED**)
 
-Checked local workspace and runtime availability for live backend verification per `docs/ENVIRONMENT_SETUP.md`, `docs/TESTING_GUIDE.md`, and `docs/API_DOCUMENTATION.md`:
+Inspected `apps/api/src/qa/fixtures.ts`, `docs/ENVIRONMENT_SETUP.md`, and host runtime services on this machine:
 
-- **Workspace check (`Test-Path apps/api`):** `False` — only `apps/web/` and `apps/docker-compose.yml` exist in this repository clone.
-- **Health endpoint check (`http://127.0.0.1:8080/healthz`):** Timed out — no local backend API server is running on port `8080`.
-- **Backend requirements & contract gaps identified from `docs/API_DOCUMENTATION.md`:**
-  1. Provide runnable `apps/api` service with PostgreSQL 16 (`55432`) + Redis 7 (`6379`), migrations `001`–`005`, and seeded QA fixtures (`owner`, `admission_manager`, `counselor`, plus multi-tenant orgs).
-  2. Align Performance API endpoint: frontend `apps/web/src/pages/performanceLocalStore.ts` (`buildPerformanceQueryUrl`) requests `GET /api/performance`, whereas `docs/API_DOCUMENTATION.md` lists `/v1/reports/overview`, `/v1/reports/trends`, `/v1/reports/leaderboard`, and `/v1/reports/me`.
-  3. Team schedule override deletion/revert (`SchedulePage.tsx`) requires a `DELETE /v1/team/:userId/schedule` endpoint (currently only `PUT /v1/team/:userId/schedule` is documented).
-- **Upstream target branch blocker:** `origin` (`naginenichandrika/vilasat-admission-platform`) contains `main` and `team/chandrika-e2e-ux` only; `feat/missing-features-completion` is not present on `origin`, so rebasing onto `feat/missing-features-completion` and opening the PR await the team upstream repository URL.
-
----
-
-## 11. CSV Verification Evidence
-
-Verified across both Playwright Chromium downloads (`download.path()`) and Vitest (`Blob` inspection):
-- **Students `Export CSV`:** Paginates `/v1/students?q=...&status=...&limit=100&offset=...` across multiple API pages (`24` synthetic rows in batches of `10`), disables button with `"Exporting…"` (`aria-busy="true"`), guards against duplicate clicks via `exportLockRef`, writes `vilasat-students-YYYY-MM-DD.csv` (`25` CSV lines = 1 header + 24 rows), displays `"No student records match the current selection to export."` when 0 rows match without creating a Blob (`StudentsPage.test.tsx`), and renders `role="alert"` without false success toast on HTTP 500 failure.
-- **Students `Export Selected`:** Exports only checked student rows (`2` selected -> `3` CSV lines) to `vilasat-students-selected-YYYY-MM-DD.csv`.
-- **Performance `Export CSV`:** Visible/enabled only when `canManage=true` (Owner & Admission Manager; hidden for Counsellor), exports `vilasat-performance-YYYY-MM-DD-to-YYYY-MM-DD.csv` (`5` lines covering Summary KPIs, Counsellor rows, and Campaign rows), disables when empty, and reports errors cleanly (`PerformancePage.test.tsx`).
-- **Colleges `Export CSV`:** Disabled when empty/loading, duplicate-click protected via `exportLockRef`, downloads `vilasat-colleges-courses-YYYY-MM-DD.csv`, and surfaces `role="alert"` on Blob errors (`CollegesPage.test.tsx`).
+- **Seeded QA Fixture Accounts Identified (`apps/api/src/qa/fixtures.ts`, passwords intentionally omitted):**
+  - Org Alpha (`Vilasat QA Alpha College`): `qa.owner.alpha@vilasat.test` (`owner`), `qa.manager.alpha@vilasat.test` (`admission_manager`), `qa.counsellor.alpha@vilasat.test` (`counselor`)
+  - Org Beta (`Vilasat QA Beta Consultancy`): `qa.owner.beta@vilasat.test` (`owner`), `qa.manager.beta@vilasat.test` (`admission_manager`), `qa.counsellor.beta@vilasat.test` (`counselor`)
+- **Blocker Reason (`BLOCKED`):**
+  - Required backing services PostgreSQL 16 and Redis 7 (`docker`, `psql`, `redis-server`) are not installed on this Windows host, and no listeners are active on ports `5432`, `55432`, `6379`, or `8080`.
+  - Consequently, `apps/api` cannot boot or seed `seedQaFixtures` here; live unmocked HTTP verification of `/v1/students/export`, `/v1/reports/export`, role RBAC, and tenant isolation remains **BLOCKED** pending execution in an environment running PostgreSQL + Redis.
 
 ---
 
-## 12. Role & Permission Verification Evidence
+## 11. Phase 5 API Contract Clarification (Verified Against `apps/api/src`)
 
-Verified in `AppNavigation.test.tsx` (Vitest) and `auth-and-security.spec.ts` (Playwright):
-- `VITE_ENABLE_REGISTRATION=false` hides registration UI and blocks registration handlers; `VITE_ENABLE_REGISTRATION=true` renders registration and email verification UI (`:4175`).
-- `platform_admin` sessions are rejected with `role="alert"` (`Platform administrator accounts are not permitted in this workspace.`) both on `/v1/auth/login` and `/v1/auth/me` session restore (plus Demo `superadmin@vilasat.ai`).
-- Billing/subscription and platform-admin routes (`#/plans`, `#/usage`, `#/subscription`, `#/payments`, `#/revenue`, `#/organizations`, `#/platform-analytics`, `#/operations`) have zero sidebar nav entries and redirect to `#/overview`.
-- `admission_manager` maps to `Admin` workspace permissions (`canManage=true`) and displays `Admission manager` in the profile footer.
-- `counselor` hides admin nav/routes (`Colleges`, `Campaigns`, `Schedule`, `Integrations`, `Team`, `Settings`), restricts Performance to `Personal Scope` without `Export CSV`, and in `StudentsPage` (`canManage={false}`) hides `Add Student`, `Reset Data`, bulk `Assign` / `Archive`, and row-menu `Assign Counsellor` / `Archive Record` while preserving `Export CSV` and `Export Selected` (`StudentsPage.test.tsx` + `auth-and-security.spec.ts`).
-- Switching between `org-alpha` and `org-beta` isolates workspaces, team lists, and student records with no cross-tenant leakage.
+Inspected upstream backend source files (`upstream/feat/missing-features-completion` at `2b7a99d`):
 
----
-
-## 13. Exact Changed-File List (Reconciled Against Base `2522d1d`)
-
-Total files in clean branch delta (**30 files** = **22 modified tracked files** + **8 new files**):
-
-- **Root Config & Documentation (`2` files):**
-  - `.gitignore` *(modified — excludes Playwright artifacts & local binary report folders)*
-  - `docs/VILASAT_Frontend_E2E_and_UX_Verification_Report.md` *(added)*
-- **Apps/Web Config & E2E Setup (`12` files):**
-  - `apps/web/.env.example` *(modified)*
-  - `apps/web/.gitignore` *(modified)*
-  - `apps/web/package.json` *(modified)*
-  - `apps/web/package-lock.json` *(modified)*
-  - `apps/web/vite.config.ts` *(modified)*
-  - `apps/web/playwright.config.ts` *(added)*
-  - `apps/web/e2e/fixtures/mockApi.ts` *(added)*
-  - `apps/web/e2e/auth-and-security.spec.ts` *(added)*
-  - `apps/web/e2e/navigation-and-boundary.spec.ts` *(added)*
-  - `apps/web/e2e/responsive-and-ux.spec.ts` *(added)*
-  - `apps/web/e2e/smoke.spec.ts` *(added)*
-  - `apps/web/e2e/students-and-performance.spec.ts` *(added)*
-- **Apps/Web Source Files (`10` files, all modified):**
-  - `apps/web/src/App.tsx`
-  - `apps/web/src/apiClient.ts`
-  - `apps/web/src/style.css`
-  - `apps/web/src/pages/common.tsx`
-  - `apps/web/src/pages/CampaignsPage.tsx`
-  - `apps/web/src/pages/CollegesPage.tsx`
-  - `apps/web/src/pages/IntegrationsPage.tsx`
-  - `apps/web/src/pages/PerformancePage.tsx`
-  - `apps/web/src/pages/SchedulePage.tsx`
-  - `apps/web/src/pages/StudentsPage.tsx`
-- **Apps/Web Component Test Files (`6` files, all modified):**
-  - `apps/web/src/pages/__tests__/AppNavigation.test.tsx`
-  - `apps/web/src/pages/__tests__/CollegesPage.test.tsx`
-  - `apps/web/src/pages/__tests__/IntegrationsPage.test.tsx`
-  - `apps/web/src/pages/__tests__/PerformancePage.test.tsx`
-  - `apps/web/src/pages/__tests__/SchedulePage.test.tsx`
-  - `apps/web/src/pages/__tests__/StudentsPage.test.tsx`
+1. **Performance Dashboard & Export Endpoints (`apps/api/src/lib/performanceQuery.ts` & `apps/api/src/routes/exports.ts`):**
+   - **Dashboard metrics:** `GET /api/performance` is actively implemented in `apps/api/src/lib/performanceQuery.ts` and serves KPI totals, trends, and tables — frontend `performanceLocalStore.ts` (`buildPerformanceQueryUrl`) aligns cleanly with it.
+   - **Server CSV export:** `apps/api/src/routes/exports.ts` implements `GET /v1/reports/export` (role-gated to `ADMIN_ROLES`: `owner`, `admission_manager`) and `GET /v1/students/export` (up to 50,000 rows, supporting `q`, `status`, `counselorId`, `course`, `city`, `ids`), which `PerformancePage.tsx` and `StudentsPage.tsx` call via `apiDownload()`.
+2. **Schedule Delete/Revert (`apps/api/src/routes/schedule.ts`):**
+   - `apps/api/src/routes/schedule.ts` provides `GET/PATCH /v1/settings`, `GET /v1/me/access`, `POST /v1/me/heartbeat`, `GET /v1/team/schedules`, `GET/PUT /v1/team/:userId/schedule`, `GET/POST /v1/team/:userId/schedule-exceptions`, and `GET /v1/team/:userId/activity`.
+   - No `DELETE /v1/team/:userId/schedule` endpoint exists on the backend. Therefore, `SchedulePage.tsx` intentionally disables team-schedule Delete / Revert-to-default buttons in API mode and guards `executeConfirmAction()` with an explicit message (covered by `SchedulePage.test.tsx`).
 
 ---
 
-## 14. `SchedulePage` Fix Explanation & Test Coverage
+## 12. CSV & Role Verification Evidence
 
-- **Bug Found:** `GET /v1/me/access` responses omitting `reason` or `policy` caused `TypeError: Cannot read properties of undefined (reading 'replaceAll')` in `apps/web/src/pages/SchedulePage.tsx` (`access.reason.replaceAll(...)`, `access.policy.replaceAll(...)`).
-- **Fix:** Added nullish fallbacks `(access.reason ?? 'restricted').replaceAll('_', ' ')` and `(access.policy ?? 'standard').replaceAll('_', ' ')` in `apps/web/src/pages/SchedulePage.tsx`.
-- **Coverage:** Dedicated Vitest regression test (`handles partial /v1/me/access payloads safely without runtime replaceAll crash`) in `apps/web/src/pages/__tests__/SchedulePage.test.tsx` + live E2E navigation check in `apps/web/e2e/navigation-and-boundary.spec.ts`.
-
----
-
-## 15. Frontend Permission & Security Fix Explanation & Test Coverage
-
-- **Changes (`apps/web/src/apiClient.ts`, `apps/web/src/App.tsx`, `apps/web/src/pages/PerformancePage.tsx`):**
-  - Added `REGISTRATION_ENABLED` flag (`VITE_ENABLE_REGISTRATION`).
-  - Removed unrequested `Super Admin`, `plans`, `operations`, `organizations`, `platform-analytics`, `payments`, and `revenue` routes/navigation/UI.
-  - Enforced `platform_admin` session rejection across login and `/v1/auth/me` restore.
-  - Added `admission_manager` -> `Admin` mapping with `"Admission manager"` label and `canManage`-gated Performance CSV export.
-  - Cleared workspace/org/team state cleanly on API sign-out & session switch.
-- **Coverage:** Covered by `AppNavigation.test.tsx`, `PerformancePage.test.tsx`, `auth-and-security.spec.ts`, and `students-and-performance.spec.ts`.
+- **Students `Export CSV` & `Export Selected`:** In API mode, calls `/v1/students/export` via `apiDownload()` (passing search, status, filter params, and `ids=` when selected rows are exported); in Demo Mode, builds CSV locally, blocks empty exports without Blob creation, disables during export (`aria-busy="true"`), guards duplicate clicks via `exportLockRef`, and surfaces `role="alert"` without false success toasts on HTTP errors (`StudentsPage.test.tsx` + `students-and-performance.spec.ts`).
+- **Performance `Export CSV`:** Visible/enabled only when `canManage=true` (Owner & Admission Manager; hidden for Counsellor); in API mode calls `/v1/reports/export?from=...&to=...` via `apiDownload()`; in Demo Mode builds multi-section CSV (`Summary KPIs`, `Counsellor`, `Campaign`), disables when empty, and reports errors cleanly (`PerformancePage.test.tsx` + `students-and-performance.spec.ts`).
+- **Colleges `Export CSV`:** Disabled when empty/loading, duplicate-click protected via `exportLockRef`, downloads `vilasat-colleges-courses-YYYY-MM-DD.csv`, and surfaces `role="alert"` on Blob errors (`CollegesPage.test.tsx` + `responsive-and-ux.spec.ts`).
+- **Role, Security & Isolation Checks:** Verified across `AppNavigation.test.tsx` and `auth-and-security.spec.ts` (`VITE_ENABLE_REGISTRATION`, `platform_admin` rejection on login + `/v1/auth/me`, blocked billing/platform-admin routes, `admission_manager` mapping, Counsellor restrictions, Demo sign-out `SIGNED_OUT_KEY`, and `org-alpha`/`org-beta` isolation).
 
 ---
 
-## 16. E2E Clean-Exit Confirmation
+## 13. `SchedulePage`, Permission & Merge Fix Coverage
 
-- `npm.cmd run test:e2e` exited cleanly with code **`0`** (`20 passed (38.6s)`).
-- Post-run port check (`Get-NetTCPConnection -LocalPort 4174,4175 -State Listen`) confirmed **zero** remaining Playwright/Vite processes listening on test server ports.
-- *(Windows sandbox note: inside restricted sandbox mode Playwright's `taskkill /T /F` server teardown hangs; running `npm.cmd run test:e2e` with standard Windows process permissions shuts down test servers cleanly.)*
+- **SchedulePage `/v1/me/access` Guard:** Added nullish fallbacks `(access.reason ?? 'restricted').replaceAll('_', ' ')` and `(access.policy ?? 'standard').replaceAll('_', ' ')` (`SchedulePage.test.tsx`).
+- **Working Hours Validation & Team Management:** Preserved all organization/team/exception validation rules and Demo Mode add/delete/revert controls alongside upstream WhatsApp template & auto-reassignment automation fields (`SchedulePage.test.tsx`).
+- **Integrations + Working Hours Demo Connection:** Preserved Pending Assignment Queue (`localEvaluateWorkingHoursAssignment`, `localRetryPendingAssignment`, `localRetryAllPendingAssignments`) alongside upstream `<IntegrationsExtendedPanels />` (`IntegrationsPage.test.tsx`).
+- **UI Regression Fixes Preserved:** `CollegesPage` `hasOuterModalOpen` modal layering, `StudentProfileView` Full Name required validation & draft preservation, `style.css` responsive `.sp-add-college-bar` + tablet `.topbar` wrapping, and defensive nullish checks in `ReassignmentsPanel.tsx` & `ReportsPanels.tsx`.
 
 ---
 
-## 17. Excluded Generated & Binary Files Confirmation
+## 14. Excluded Generated & Binary Files Confirmation
 
-- **Preserved locally on disk (untracked & excluded from Git via `.gitignore`):**
-  - `Daily_Reports/` (DOCX & PDF reports)
-  - `project-documentation/` (DOCX & historical smoke reports)
-- **Ignored generated build/test outputs:**
-  - `node_modules/`, `dist/`, `dist-ssr/`
-  - `playwright-report/`, `test-results/`, `blob-report/`, `playwright/.cache/`, `*.trace.zip`, test videos (`*.webm`, `*.mp4`)
+- **`Daily_Reports/` Removed:** Old daily DOCX/PDF progress reports folder deleted cleanly per instruction.
+- **Preserved Locally Only (Ignored by `.gitignore`):** `project-documentation/` remains untracked on local disk and excluded from Git commits.
+- **Ignored Build & Test Outputs:** `node_modules/`, `dist/`, `dist-ssr/`, `playwright-report/`, `test-results/`, `blob-report/`, `playwright/.cache/`, `*.trace.zip`, `*.webm`, `*.mp4`.
+
+---
+
+## 15. Reconciled Post-Rebase Changed Files (`upstream/feat/missing-features-completion..HEAD`)
+
+All changes are scoped strictly to configuration, `apps/web/`, and `docs/VILASAT_Frontend_E2E_and_UX_Verification_Report.md` (zero backend files touched):
+
+- **Root & Docs (`2` files):**
+  - `.gitignore`
+  - `docs/VILASAT_Frontend_E2E_and_UX_Verification_Report.md`
+- **Apps/Web Config & E2E (`12` files):**
+  - `apps/web/.env.example`, `apps/web/.gitignore`, `apps/web/package.json`, `apps/web/package-lock.json`, `apps/web/vite.config.ts`, `apps/web/playwright.config.ts`
+  - `apps/web/e2e/fixtures/mockApi.ts`, `apps/web/e2e/auth-and-security.spec.ts`, `apps/web/e2e/navigation-and-boundary.spec.ts`, `apps/web/e2e/responsive-and-ux.spec.ts`, `apps/web/e2e/smoke.spec.ts`, `apps/web/e2e/students-and-performance.spec.ts`
+- **Apps/Web Source (`16` files):**
+  - `apps/web/src/App.tsx`, `apps/web/src/apiClient.ts`, `apps/web/src/style.css`
+  - `apps/web/src/pages/common.tsx`, `apps/web/src/pages/CampaignsPage.tsx`, `apps/web/src/pages/CollegesPage.tsx`, `apps/web/src/pages/IntegrationsPage.tsx`, `apps/web/src/pages/integrationsLocalStore.ts`, `apps/web/src/pages/PerformancePage.tsx`, `apps/web/src/pages/SchedulePage.tsx`, `apps/web/src/pages/scheduleLocalStore.ts`, `apps/web/src/pages/StudentProfileView.tsx`, `apps/web/src/pages/studentProfileHelpers.ts`, `apps/web/src/pages/StudentsPage.tsx`
+  - `apps/web/src/pages/featureCompletion/ReassignmentsPanel.tsx`, `apps/web/src/pages/featureCompletion/ReportsPanels.tsx`
+- **Apps/Web Tests (`6` files):**
+  - `apps/web/src/pages/__tests__/AppNavigation.test.tsx`, `apps/web/src/pages/__tests__/CollegesPage.test.tsx`, `apps/web/src/pages/__tests__/IntegrationsPage.test.tsx`, `apps/web/src/pages/__tests__/PerformancePage.test.tsx`, `apps/web/src/pages/__tests__/SchedulePage.test.tsx`, `apps/web/src/pages/__tests__/StudentsPage.test.tsx`

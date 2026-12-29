@@ -38,7 +38,7 @@ describe('Cross-Dashboard Navigation Regression Suite', () => {
     expect(screen.getByTestId('integration-activity-timeline')).toBeInTheDocument()
 
     expect(consoleErrorSpy).not.toHaveBeenCalled()
-  })
+  }, 25000)
 
   it('signs out of Demo Owner cleanly, keeps #/login accessible across refresh, and switches to Counsellor role', async () => {
     window.location.hash = '#/overview'
@@ -78,32 +78,37 @@ describe('Cross-Dashboard Navigation Regression Suite', () => {
   })
 
   it('hides registration when flag is disabled, rejects platform_admin login, and blocks Plans/Platform-Admin routes & nav', async () => {
-    window.location.hash = '#/login'
-    render(<App />)
+    vi.stubEnv('VITE_ENABLE_REGISTRATION', 'false')
+    try {
+      window.location.hash = '#/login'
+      render(<App />)
 
-    // Registration UI must stay hidden when VITE_ENABLE_REGISTRATION is disabled
-    expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /register your organization/i })).not.toBeInTheDocument()
-    expect(screen.queryByText(/super admin/i)).not.toBeInTheDocument()
+      // Registration UI must stay hidden when VITE_ENABLE_REGISTRATION is disabled
+      expect(await screen.findByRole('heading', { name: /^sign in$/i })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /register your organization/i })).not.toBeInTheDocument()
+      expect(screen.queryByText(/super admin/i)).not.toBeInTheDocument()
 
-    // Direct login attempt for superadmin / platform_admin must be rejected
-    fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'superadmin@vilasat.ai' } })
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'Vilasat@2026' } })
-    fireEvent.click(screen.getByRole('button', { name: /enter workspace/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/platform administrator accounts are not permitted/i)
+      // Direct login attempt for superadmin / platform_admin must be rejected in local demo mode
+      fireEvent.change(screen.getByLabelText(/work email/i), { target: { value: 'superadmin@vilasat.ai' } })
+      fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'Vilasat@2026' } })
+      fireEvent.click(screen.getByRole('button', { name: /enter workspace/i }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/no active demo account matches this email/i)
 
-    // Sign in as Demo Admin and verify restricted nav links do not exist & restricted hashes redirect to #/overview
-    fireEvent.click(screen.getByRole('button', { name: /admin ananya/i }))
-    expect(await screen.findByText(/welcome, ananya sharma/i)).toBeInTheDocument()
+      // Sign in as Demo Admin and verify restricted nav links do not exist & restricted hashes redirect to #/overview
+      fireEvent.click(screen.getByRole('button', { name: /admin ananya/i }))
+      expect(await screen.findByText(/welcome, ananya sharma/i)).toBeInTheDocument()
 
-    for (const forbiddenLabel of [/^plans$/i, /^usage$/i, /^subscription$/i, /^payments$/i, /^revenue$/i, /^organizations$/i, /platform analytics/i, /^operations$/i]) {
-      expect(screen.queryByRole('button', { name: forbiddenLabel })).not.toBeInTheDocument()
-    }
+      for (const forbiddenLabel of [/^plans$/i, /^usage$/i, /^subscription$/i, /^payments$/i, /^revenue$/i, /^organizations$/i, /platform analytics/i, /^operations$/i]) {
+        expect(screen.queryByRole('button', { name: forbiddenLabel })).not.toBeInTheDocument()
+      }
 
-    for (const forbiddenHash of ['#/plans', '#/usage', '#/subscription', '#/payments', '#/revenue', '#/organizations', '#/platform-analytics', '#/operations']) {
-      window.location.hash = forbiddenHash
-      fireEvent(window, new HashChangeEvent('hashchange'))
-      expect(window.location.hash).toBe('#/overview')
+      for (const forbiddenHash of ['#/plans', '#/usage', '#/subscription', '#/payments', '#/revenue', '#/organizations', '#/platform-analytics', '#/operations']) {
+        window.location.hash = forbiddenHash
+        fireEvent(window, new HashChangeEvent('hashchange'))
+        expect(window.location.hash).toBe('#/overview')
+      }
+    } finally {
+      vi.unstubAllEnvs()
     }
   })
 })

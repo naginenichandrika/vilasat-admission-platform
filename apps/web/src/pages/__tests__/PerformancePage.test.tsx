@@ -119,60 +119,74 @@ describe('PerformancePage Regression Suite', () => {
   })
 
   it('shows API error state and Retry recovery when API performance endpoint fails', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: 'Performance API unavailable' }), {
-        status: 503,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
+    let shouldFail = true
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (!url.includes('/api/performance')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ requests: [], counts: {}, reports: [], reasons: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+      if (shouldFail) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ error: 'Performance API unavailable' }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            source: 'api',
+            filtersApplied: { startDate: '2026-11-17', endDate: '2026-12-17', counsellorId: 'all', campaignId: 'all' },
+            kpis: {
+              totalLeads: 10,
+              totalCalls: 8,
+              connectedCalls: 6,
+              interestedStudents: 4,
+              conversions: 2,
+              totalLeadsDeltaPct: null,
+              totalCallsDeltaPct: null,
+              connectedCallsDeltaPct: null,
+              interestedDeltaPct: null,
+              conversionsDeltaPct: null,
+            },
+            dailyCallsTrend: [],
+            leadStatusBreakdown: [],
+            campaignPerformance: [],
+            counsellorPerformance: [
+              {
+                counsellorId: 'c1',
+                counsellorName: 'Priya Nair',
+                callsCompleted: 8,
+                interestedLeads: 4,
+                followUps: 2,
+                conversionRate: 25,
+                admissions: 2,
+                callMinutes: 40,
+              },
+            ],
+            counsellors: [],
+            campaigns: [],
+            insights: [],
+            lastUpdated: '2026-12-17T10:00:00.000Z',
+            isDemoData: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
 
     render(<PerformancePage apiMode={true} canManage={true} />)
     const errBox = await screen.findByTestId('performance-error-state')
     expect(errBox).toHaveTextContent('Performance API unavailable')
 
     // Successful retry clears error
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          source: 'api',
-          filtersApplied: { startDate: '2026-11-17', endDate: '2026-12-17', counsellorId: 'all', campaignId: 'all' },
-          kpis: {
-            totalLeads: 10,
-            totalCalls: 8,
-            connectedCalls: 6,
-            interestedStudents: 4,
-            conversions: 2,
-            totalLeadsDeltaPct: null,
-            totalCallsDeltaPct: null,
-            connectedCallsDeltaPct: null,
-            interestedDeltaPct: null,
-            conversionsDeltaPct: null,
-          },
-          dailyCallsTrend: [],
-          leadStatusBreakdown: [],
-          campaignPerformance: [],
-          counsellorPerformance: [
-            {
-              counsellorId: 'c1',
-              counsellorName: 'Priya Nair',
-              callsCompleted: 8,
-              interestedLeads: 4,
-              followUps: 2,
-              conversionRate: 25,
-              admissions: 2,
-              callMinutes: 40,
-            },
-          ],
-          counsellors: [],
-          campaigns: [],
-          insights: [],
-          lastUpdated: '2026-12-17T10:00:00.000Z',
-          isDemoData: false,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    )
-
+    shouldFail = false
     fireEvent.click(screen.getByRole('button', { name: /try again/i }))
     await waitFor(() => {
       expect(screen.queryByTestId('performance-error-state')).not.toBeInTheDocument()
@@ -211,47 +225,58 @@ describe('PerformancePage Regression Suite', () => {
     unmount()
 
     // API Mode empty state
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          source: 'api',
-          filtersApplied: { startDate: '2026-11-18', endDate: '2026-12-18', counsellorId: 'all', campaignId: 'all' },
-          kpis: {
-            totalLeads: 0,
-            totalCalls: 0,
-            connectedCalls: 0,
-            interestedStudents: 0,
-            conversions: 0,
-            totalLeadsDeltaPct: null,
-            totalCallsDeltaPct: null,
-            connectedCallsDeltaPct: null,
-            interestedDeltaPct: null,
-            conversionsDeltaPct: null,
-          },
-          dailyCallsTrend: [],
-          leadStatusBreakdown: [],
-          campaignPerformance: [],
-          counsellorPerformance: [],
-          counsellors: [],
-          campaigns: [],
-          insights: [],
-          lastUpdated: '2026-12-18T10:00:00.000Z',
-          isDemoData: false,
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    )
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (!url.includes('/api/performance')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ requests: [], counts: {}, reports: [], reasons: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+      }
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            source: 'api',
+            filtersApplied: { startDate: '2026-11-18', endDate: '2026-12-18', counsellorId: 'all', campaignId: 'all' },
+            kpis: {
+              totalLeads: 0,
+              totalCalls: 0,
+              connectedCalls: 0,
+              interestedStudents: 0,
+              conversions: 0,
+              totalLeadsDeltaPct: null,
+              totalCallsDeltaPct: null,
+              connectedCallsDeltaPct: null,
+              interestedDeltaPct: null,
+              conversionsDeltaPct: null,
+            },
+            dailyCallsTrend: [],
+            leadStatusBreakdown: [],
+            campaignPerformance: [],
+            counsellorPerformance: [],
+            counsellors: [],
+            campaigns: [],
+            insights: [],
+            lastUpdated: '2026-12-18T10:00:00.000Z',
+            isDemoData: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+    })
 
     render(<PerformancePage apiMode={true} canManage={true} />)
     expect(await screen.findByTestId('performance-empty-state')).toBeInTheDocument()
     expect(screen.getByText(/no performance metrics found/i)).toBeInTheDocument()
-    expect(screen.getByTestId('pf-export-csv')).toBeDisabled()
+    expect(screen.getByTestId('pf-header-export')).toBeDisabled()
   })
 
   it('exports performance CSV for Admin/Admission Manager (canManage=true) and hides Export CSV for Counsellor (canManage=false)', async () => {
     const { unmount } = render(<PerformancePage apiMode={false} canManage={false} />)
     await screen.findByTestId('kpi-total-leads')
-    expect(screen.queryByTestId('pf-export-csv')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('pf-header-export')).not.toBeInTheDocument()
     unmount()
 
     let capturedBlob: Blob | null = null
@@ -267,7 +292,7 @@ describe('PerformancePage Regression Suite', () => {
     render(<PerformancePage apiMode={false} canManage={true} />)
     await screen.findByTestId('kpi-total-leads')
 
-    const exportBtn = screen.getByTestId('pf-export-csv')
+    const exportBtn = screen.getByTestId('pf-header-export')
     expect(exportBtn).toBeEnabled()
     fireEvent.click(exportBtn)
 
@@ -294,7 +319,7 @@ describe('PerformancePage Regression Suite', () => {
         throw new Error('Blob allocation failed')
       }),
     })
-    fireEvent.click(screen.getByTestId('pf-export-csv'))
+    fireEvent.click(screen.getByTestId('pf-header-export'))
     expect(await screen.findByRole('alert')).toHaveTextContent(/unable to export performance report: blob allocation failed/i)
   })
 })

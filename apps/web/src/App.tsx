@@ -225,6 +225,7 @@ interface WorkspaceData {
 // API configuration, request handling, and server response mapping.
 const STORAGE_KEY = 'vilasat-local-workspace-v1'
 const SESSION_KEY = 'vilasat-local-session-v1'
+const SIGNED_OUT_KEY = 'vilasat-local-signed-out-v1'
 const ORGANIZATIONS_KEY = 'vilasat-local-organizations-v1'
 const TEAM_KEY = 'vilasat-local-team-v1'
 const WORKSPACES_KEY = 'vilasat-local-tenant-workspaces-v1'
@@ -1201,7 +1202,13 @@ function App() {
     if (API_MODE) return null
     const existing = readSession()
     if (existing) return existing
-    if (IS_MOCK_QUERY) {
+    let explicitlySignedOut = false
+    try {
+      explicitlySignedOut = localStorage.getItem(SIGNED_OUT_KEY) === '1'
+    } catch {
+      explicitlySignedOut = false
+    }
+    if (IS_MOCK_QUERY && !explicitlySignedOut) {
       return {
         role: 'Admin',
         organizationId: DEMO_ORGANIZATION_ID,
@@ -1362,6 +1369,7 @@ function App() {
 
   useEffect(() => {
     const onHashChange = () => {
+      if (!user) return
       const key = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
       const allowedNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
       if (allowedNavigation.some((item) => item.key === key)) setPage(key)
@@ -1478,6 +1486,7 @@ function App() {
     setPage('overview')
     if (window.location.hash !== '#/overview') window.location.hash = '/overview'
     try {
+      localStorage.removeItem(SIGNED_OUT_KEY)
       localStorage.setItem(SESSION_KEY, JSON.stringify(nextSession))
     } catch (error) {
       console.error('Unable to save local demo session.', error)
@@ -1500,8 +1509,12 @@ function App() {
     setPage('overview')
     try {
       localStorage.removeItem(SESSION_KEY)
+      if (!API_MODE) localStorage.setItem(SIGNED_OUT_KEY, '1')
     } catch (error) {
       console.error('Unable to clear local demo session.', error)
+    }
+    if (window.location.hash !== '#/login') {
+      window.location.hash = '/login'
     }
   }
 

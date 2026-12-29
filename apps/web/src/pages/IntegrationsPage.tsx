@@ -9,15 +9,21 @@ import {
 import {
   localCheckIntegrationHealth,
   localCreateIntegration,
+  localEvaluateWorkingHoursAssignment,
   localGetAdapterStatus,
   localListIntegrationActivities,
   localListIntegrations,
+  localListPendingAssignments,
   localListWebhookEvents,
+  localRetryAllPendingAssignments,
+  localRetryPendingAssignment,
   localRetryWebhookEvent,
   localSimulateMetaLead,
   localUpdateIntegrationStatus,
+  type CounsellorAvailabilityEvaluation,
   type LocalIntegrationActivity,
   type LocalWebhookEvent,
+  type PendingAssignmentRecord,
 } from './integrationsLocalStore'
 
 interface AdapterStatus {
@@ -67,12 +73,25 @@ function activityTone(type: LocalIntegrationActivity['type']): string {
   return 'sm-pill-amber'
 }
 
+function availabilityTone(reasonCode: CounsellorAvailabilityEvaluation['reasonCode']): string {
+  if (reasonCode === 'available') return 'sm-pill-green'
+  if (reasonCode === 'on_break' || reasonCode === 'outside_working_hours' || reasonCode === 'non_working_day') return 'sm-pill-amber'
+  return 'sm-pill-red'
+}
+
 export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; canManage: boolean }) {
   const [adapters, setAdapters] = useState<Record<string, AdapterStatus>>({})
   const [providerErrors, setProviderErrors] = useState<Record<string, string | null>>({})
   const [integrations, setIntegrations] = useState<Integration[]>([])
   const [webhookEvents, setWebhookEvents] = useState<LocalWebhookEvent[]>([])
   const [activities, setActivities] = useState<LocalIntegrationActivity[]>([])
+  const [pendingQueue, setPendingQueue] = useState<PendingAssignmentRecord[]>([])
+  const [availabilityInfo, setAvailabilityInfo] = useState<{
+    autoAssignmentEnabled: boolean
+    summaryReason: string
+    evaluations: CounsellorAvailabilityEvaluation[]
+  } | null>(null)
+  const [queueNotice, setQueueNotice] = useState<{ kind: 'success' | 'warning'; text: string } | null>(null)
   const [eventQuery, setEventQuery] = useState('')
   const [eventStatusFilter, setEventStatusFilter] = useState<'All' | LocalWebhookEvent['status']>('All')
   const [loading, setLoading] = useState(false)
@@ -87,11 +106,18 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
     try {
       if (!apiMode) {
         const statusResult = localGetAdapterStatus()
+        const evalResult = localEvaluateWorkingHoursAssignment()
         setAdapters(statusResult.adapters)
         setProviderErrors(statusResult.providers)
         setIntegrations(canManage ? localListIntegrations() : [])
         setWebhookEvents(localListWebhookEvents())
         setActivities(localListIntegrationActivities())
+        setPendingQueue(localListPendingAssignments())
+        setAvailabilityInfo({
+          autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+          summaryReason: evalResult.summaryReason,
+          evaluations: evalResult.evaluations,
+        })
         return
       }
       const [statusResult, integrationResult] = await Promise.all([
@@ -165,6 +191,62 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       setError(errorMessage(retryError))
     }
   }
+
+  function retryPendingLead(queueId: string) {
+    if (apiMode) return
+    setError(null)
+    try {
+      const result = localRetryPendingAssignment(queueId)
+      const evalResult = localEvaluateWorkingHoursAssignment()
+      setPendingQueue(localListPendingAssignments())
+      setWebhookEvents(localListWebhookEvents())
+      setActivities(localListIntegrationActivities())
+      setAvailabilityInfo({
+        autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+        summaryReason: evalResult.summaryReason,
+        evaluations: evalResult.evaluations,
+      })
+      if (result.assigned) {
+        setQueueNotice({ kind: 'success', text: result.message })
+        toast(result.message)
+      } else {
+        setQueueNotice({ kind: 'warning', text: result.message })
+      }
+    } catch (retryError) {
+      setError(errorMessage(retryError))
+    }
+  }
+
+  function retryAllPending() {
+    if (apiMode) return
+    setError(null)
+    try {
+      const result = localRetryAllPendingAssignments()
+      const evalResult = localEvaluateWorkingHoursAssignment()
+      setPendingQueue(result.queue)
+      setWebhookEvents(localListWebhookEvents())
+      setActivities(localListIntegrationActivities())
+      setAvailabilityInfo({
+        autoAssignmentEnabled: evalResult.autoAssignmentEnabled,
+        summaryReason: evalResult.summaryReason,
+        evaluations: evalResult.evaluations,
+      })
+      const msg = result.assignedCount > 0
+        ? `Assigned ${result.assignedCount} pending lead(s) after Working Hours recheck${result.deferredCount > 0 ? ` (${result.deferredCount} still queued)` : ''}.`
+        : result.skippedCount > 0
+          ? `Prevented duplicate assignment on ${result.skippedCount} already-assigned lead(s).`
+          : `No eligible counsellor currently available (${result.deferredCount} lead(s) remain queued).`
+      setQueueNotice({ kind: result.assignedCount > 0 ? 'success' : 'warning', text: msg })
+      if (result.assignedCount > 0) toast(msg)
+    } catch (retryError) {
+      setError(errorMessage(retryError))
+    }
+  }
+
+  const pendingLeadCount = useMemo(
+    () => pendingQueue.filter((item) => item.status === 'Pending').length,
+    [pendingQueue],
+  )
 
   const filteredEvents = useMemo(() => {
     const needle = eventQuery.trim().toLowerCase()
@@ -658,15 +740,17 @@ function SimulatorPanel({ apiMode, onSuccess, onError }: { apiMode: boolean; onS
         if (result.duplicate) {
           const msg = result.assignedCounsellorName
             ? `Simulated Meta lead matched an existing student (deduplicated). Assigned counsellor: ${result.assignedCounsellorName}.`
-            : 'Simulated Meta lead matched an existing student (deduplicated).'
+            : result.queuedPending
+              ? 'Simulated Meta lead matched an existing student already queued in Pending Assignment Queue (deduplicated).'
+              : 'Simulated Meta lead matched an existing student (deduplicated).'
           setLocalResult({ kind: 'success', text: msg })
           onSuccess(msg)
         } else if (result.noCounsellorAvailable || !result.assignedCounsellorName) {
-          const msg = 'Lead created in local demo Students list, but no active counsellor is available for automatic assignment.'
+          const msg = `Lead created and saved to Pending Assignment Queue: ${result.assignmentReason}`
           setLocalResult({ kind: 'warning', text: msg })
           onSuccess(msg)
         } else {
-          const msg = `Simulated Meta lead imported and auto-assigned to ${result.assignedCounsellorName} (workload-based assignment).`
+          const msg = `Simulated Meta lead imported and auto-assigned to ${result.assignedCounsellorName} (Working Hours verified + workload-based assignment).`
           setLocalResult({ kind: 'success', text: msg })
           onSuccess(msg)
         }

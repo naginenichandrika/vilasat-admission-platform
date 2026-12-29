@@ -193,6 +193,24 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}) {
     const path = url.pathname
     const method = req.method()
 
+    // Registration feature-flag check
+    if (path === '/v1/auth/registration-status' && method === 'GET') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ enabled: false }),
+      })
+    }
+
+    // Notifications bell
+    if (path.startsWith('/v1/notifications') && method === 'GET') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ notifications: [], unreadCount: 0 }),
+      })
+    }
+
     // Auth restore
     if (path === '/v1/auth/me' && method === 'GET') {
       if (options.forceMeRole === 'platform_admin') {
@@ -537,6 +555,137 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}) {
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ integrations: [] }) })
     }
 
+    if (path === '/v1/students/export' && method === 'GET') {
+      const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+      const statusParam = url.searchParams.get('status') ?? 'all'
+      const courseParam = url.searchParams.get('course') ?? 'all'
+      const cityParam = url.searchParams.get('city') ?? 'all'
+      const counselorParam = url.searchParams.get('counselorId') ?? url.searchParams.get('counsellorId') ?? 'all'
+      const idsParam = (url.searchParams.get('ids') ?? '').split(',').map((id) => id.trim()).filter(Boolean)
+
+      let filtered = [...orgStudents]
+      if (activeAccount?.role === 'counselor') {
+        filtered = filtered.filter((s) => s.counsellorName === activeAccount.name)
+      }
+      if (idsParam.length > 0) {
+        const idSet = new Set(idsParam)
+        filtered = filtered.filter((s) => idSet.has(s.id))
+      } else {
+        if (q) {
+          filtered = filtered.filter((s) =>
+            `${s.fullName} ${s.phone} ${s.email} ${s.counsellorName ?? ''}`.toLowerCase().includes(q),
+          )
+        }
+        if (statusParam && statusParam !== 'all') {
+          filtered = filtered.filter((s) => s.status.toLowerCase() === statusParam.toLowerCase())
+        }
+        if (courseParam && courseParam !== 'all') {
+          filtered = filtered.filter((s) => s.preferredCourse === courseParam)
+        }
+        if (cityParam && cityParam !== 'all') {
+          filtered = filtered.filter((s) => s.city === cityParam)
+        }
+        if (counselorParam && counselorParam !== 'all') {
+          filtered = filtered.filter((s) => s.counsellorId === counselorParam)
+        }
+      }
+
+      const escapeCell = (value: string) => `"${String(value).replaceAll('"', '""')}"`
+      const headers = [
+        'Student Code',
+        'Full Name',
+        'Phone',
+        'Email',
+        'City',
+        'Qualification',
+        'Preferred Course',
+        'Preferred College',
+        'Preferred City',
+        'Status',
+        'Counsellor',
+        'Consent',
+        'Created At',
+      ]
+      const lines = [
+        headers.map(escapeCell).join(','),
+        ...filtered.map((s) =>
+          [
+            s.studentCode,
+            s.fullName,
+            s.phone,
+            s.email,
+            s.city,
+            s.educationLevel,
+            s.preferredCourse,
+            s.preferredCollege,
+            s.preferredCity,
+            s.status,
+            s.counsellorName ?? 'Unassigned',
+            s.consent ? 'Yes' : 'No',
+            s.createdAt,
+          ]
+            .map(escapeCell)
+            .join(','),
+        ),
+      ]
+      const dateStamp = new Date().toISOString().slice(0, 10)
+      const filename =
+        idsParam.length > 0
+          ? `vilasat-students-selected-${dateStamp}.csv`
+          : `vilasat-students-${dateStamp}.csv`
+      return route.fulfill({
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${filename}"`,
+          'Access-Control-Allow-Origin': req.headers().origin ?? 'http://127.0.0.1:4174',
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Expose-Headers': 'Content-Disposition',
+        },
+        body: lines.join('\r\n'),
+      })
+    }
+
+    if (path === '/v1/reports/export' && method === 'GET') {
+      const from = url.searchParams.get('from') ?? '2026-11-28'
+      const to = url.searchParams.get('to') ?? '2026-12-28'
+      const escapeCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`
+      const headers = [
+        'Section',
+        'Name',
+        'Range Start',
+        'Range End',
+        'Total Leads',
+        'Total Calls',
+        'Connected Calls',
+        'Interested',
+        'Conversions',
+        'Conversion Rate (%)',
+      ]
+      const rows = [
+        ['Summary KPIs', 'Workspace Totals', from, to, isBeta ? 40 : 150, isBeta ? 42 : 120, isBeta ? 31 : 94, isBeta ? 15 : 43, isBeta ? 9 : 30, 20],
+        ...(isBeta
+          ? [['Counsellor', 'Meera Iyer', from, to, '', 42, 15, 15, 9, 21.4]]
+          : [
+              ['Counsellor', 'Priya Nair', from, to, '', 65, 24, 24, 17, 26.2],
+              ['Counsellor', 'Kiran Rao', from, to, '', 55, 19, 19, 13, 23.6],
+            ]),
+        ['Campaign', isBeta ? 'Beta Medical Intake 2026' : 'Alpha Engineering Drive 2026', from, to, isBeta ? 40 : 120, isBeta ? 24 : 88, '', '', isBeta ? 9 : 22, ''],
+      ]
+      const csvBody = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\r\n')
+      return route.fulfill({
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="vilasat-performance-${from}-to-${to}.csv"`,
+          'Access-Control-Allow-Origin': req.headers().origin ?? 'http://127.0.0.1:4174',
+          'Access-Control-Allow-Credentials': 'true',
+          'Access-Control-Expose-Headers': 'Content-Disposition',
+        },
+        body: csvBody,
+      })
+    }
+
     if (path === '/v1/students' && method === 'GET') {
       const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
       const statusParam = url.searchParams.get('status') ?? 'all'
@@ -726,6 +875,42 @@ export async function installMockApi(page: Page, options: MockApiOptions = {}) {
           localTime: '11:30',
         }),
       })
+    }
+
+    if (path === '/v1/reassignments') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ requests: [], counts: {} }) })
+    }
+
+    if (path === '/v1/reports/daily' || path === '/v1/reports/hourly') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ reports: [] }) })
+    }
+
+    if (path === '/v1/reports/reasons') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ total: 0, confirmed: 0, suggested: 0, reasons: [] }),
+      })
+    }
+
+    if (path === '/v1/reports/review-queue') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ summaries: [], counts: {} }) })
+    }
+
+    if (path === '/v1/whatsapp/templates') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ templates: [] }) })
+    }
+
+    if (path === '/v1/integrations/crm/jobs' || path === '/v1/students/import/jobs') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ jobs: [] }) })
+    }
+
+    if (path === '/v1/campaigns') {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ campaigns: [] }) })
+    }
+
+    if (path.startsWith('/v1/campaigns/')) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ students: [], interestSummary: null }) })
     }
 
     return route.fulfill({

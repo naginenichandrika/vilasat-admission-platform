@@ -97,7 +97,6 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
   const exportLockRef = useRef<boolean>(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [exporting, setExporting] = useState(false)
   const requestSeqRef = useRef(0)
 
   const showNotice = useCallback((msg: string) => {

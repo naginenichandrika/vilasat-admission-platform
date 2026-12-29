@@ -321,12 +321,22 @@ export function StudentProfileView({
     setFormErrors({})
   }
 
+  const previousStudentIdRef = useRef(student.id)
+
   useEffect(() => {
-    syncDraftsFromStudent()
-    setEditMode(false)
-    setEditingEducationTab(false)
-    setEditingCoursesTab(false)
-    setCollegeError(null)
+    const switchedStudent = previousStudentIdRef.current !== student.id
+    previousStudentIdRef.current = student.id
+    if (switchedStudent) {
+      syncDraftsFromStudent()
+      setEditMode(false)
+      setEditingEducationTab(false)
+      setEditingCoursesTab(false)
+      setCollegeError(null)
+      return
+    }
+    if (!editMode && !editingEducationTab && !editingCoursesTab) {
+      syncDraftsFromStudent()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [student.id, student.email, student.phone, student.fullName, student.full_name, student.city, student.qualification, student.preferredCourse, student.preferredCountry])
 
@@ -502,6 +512,9 @@ export function StudentProfileView({
         ...allErrs,
         summary: 'Please fix the highlighted validation errors before saving.',
       })
+      if (allErrs.fullName) {
+        document.getElementById('sp-edit-name')?.focus()
+      }
       return
     }
 
@@ -1130,7 +1143,19 @@ export function StudentProfileView({
                       aria-invalid={Boolean(formErrors.fullName)}
                       aria-describedby={formErrors.fullName ? 'sp-edit-name-err' : undefined}
                       value={personalDraft.fullName}
-                      onChange={(e) => setPersonalDraft((p) => ({ ...p, fullName: e.target.value }))}
+                      onChange={(e) => {
+                        const value = e.target.value
+                        setPersonalDraft((p) => ({ ...p, fullName: value }))
+                        if (formErrors.fullName && value.trim().length >= 2) {
+                          setFormErrors((prev) => {
+                            const next = { ...prev }
+                            delete next.fullName
+                            const remainingKeys = Object.keys(next).filter((k) => k !== 'summary')
+                            if (remainingKeys.length === 0) delete next.summary
+                            return next
+                          })
+                        }
+                      }}
                     />
                     {formErrors.fullName && <span id="sp-edit-name-err" role="alert" className="cm-field-error">{formErrors.fullName}</span>}
                   </div>

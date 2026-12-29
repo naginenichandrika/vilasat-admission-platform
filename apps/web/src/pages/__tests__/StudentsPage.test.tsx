@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { apiRequest } from '../../apiClient'
 import { DashboardErrorBoundary } from '../common'
 import { resolveStudentName } from '../studentProfileHelpers'
@@ -224,7 +224,9 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
   }
 
   it('supports Escape close, dialog semantics at narrow widths, and alert roles on validation errors', () => {
+    const prevMatchMedia = window.matchMedia
     Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
       writable: true,
       value: vi.fn().mockImplementation((query: string) => ({
         matches: query.includes('max-width: 1180px'),
@@ -238,40 +240,48 @@ describe('F06: StudentDetailsDrawer accessibility', () => {
       })),
     })
 
-    const onClose = vi.fn()
-    render(
-      <StudentDetailsDrawer
-        detail={detail}
-        apiMode={false}
-        canManage={true}
-        colleges={[]}
-        counsellors={[]}
-        courseOptions={['B.Tech CSE']}
-        countryOptions={['India']}
-        languageOptions={['English']}
-        onClose={onClose}
-        onOpenFullProfile={() => undefined}
-        onOpenOutcome={() => undefined}
-        onOpenAssign={() => undefined}
-        onOpenReject={() => undefined}
-        onReactivate={() => undefined}
-        onRecordConsent={async () => undefined}
-        onCompleteFollowUp={async () => undefined}
-        onRefresh={async () => true}
-        onNotify={() => undefined}
-        onError={() => undefined}
-      />,
-    )
+    try {
+      const onClose = vi.fn()
+      render(
+        <StudentDetailsDrawer
+          detail={detail}
+          apiMode={false}
+          canManage={true}
+          colleges={[]}
+          counsellors={[]}
+          courseOptions={['B.Tech CSE']}
+          countryOptions={['India']}
+          languageOptions={['English']}
+          onClose={onClose}
+          onOpenFullProfile={() => undefined}
+          onOpenOutcome={() => undefined}
+          onOpenAssign={() => undefined}
+          onOpenReject={() => undefined}
+          onReactivate={() => undefined}
+          onRecordConsent={async () => undefined}
+          onCompleteFollowUp={async () => undefined}
+          onRefresh={async () => true}
+          onNotify={() => undefined}
+          onError={() => undefined}
+        />,
+      )
 
-    const dialog = screen.getByRole('dialog', { name: /kiran varma/i })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
+      const dialog = screen.getByRole('dialog', { name: /kiran varma/i })
+      expect(dialog).toHaveAttribute('aria-modal', 'true')
 
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(onClose).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('tab', { name: /^notes/i }))
-    fireEvent.click(screen.getByRole('button', { name: /save note/i }))
-    expect(screen.getByRole('alert')).toHaveTextContent(/enter a note before saving/i)
+      fireEvent.click(screen.getByRole('tab', { name: /^notes/i }))
+      fireEvent.click(screen.getByRole('button', { name: /save note/i }))
+      expect(screen.getByRole('alert')).toHaveTextContent(/enter a note before saving/i)
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: prevMatchMedia,
+      })
+    }
   })
 
   it('Demo Mode regression: searches by student name & phone, opens drawer tabs (Follow-ups/Preferences/Notes/Messages/WhatsApp), and exports CSV', async () => {

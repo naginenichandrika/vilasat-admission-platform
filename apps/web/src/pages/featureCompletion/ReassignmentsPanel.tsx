@@ -40,7 +40,7 @@ export function ReassignmentsPanel({
         requests: ReassignmentRequestRow[]
         counts: Record<string, number>
       }>(`/v1/reassignments?${params.toString()}`)
-      setRequests(result.requests)
+      setRequests(result.requests ?? [])
       setCounts(result.counts ?? {})
     } catch (loadError) {
       setError(errorMessage(loadError))

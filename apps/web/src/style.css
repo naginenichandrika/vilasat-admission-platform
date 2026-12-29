@@ -281,7 +281,8 @@ tbody tr:hover { background: #faf8f1; }
 @media (max-width: 1100px) {
   .sidebar { width: 218px; flex-basis: 218px; }
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .topbar { align-items: flex-start; }
+  .topbar { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+  .top-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; max-width: 100%; }
   .top-actions .institution-select { display: none; }
 }
 @media (max-width: 760px) {
@@ -3836,20 +3837,44 @@ button.cm-kpi-card:hover {
 
 /* College Preferences Manager Tab */
 .sp-add-college-bar {
-  display: grid;
-  grid-template-columns: minmax(210px, 1.4fr) minmax(145px, 0.85fr) minmax(140px, 0.9fr) auto;
-  gap: 10px;
-  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
   padding: 14px;
   border-radius: 12px;
   background: var(--sm-bg-subtle);
   border: 1px solid var(--sm-border);
   margin-bottom: 14px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sp-add-college-bar .field {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 140px;
+}
+
+.sp-add-college-bar .field:first-child {
+  flex: 1.6 1 190px;
+}
+
+.sp-add-college-bar .field select,
+.sp-add-college-bar .field input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  text-overflow: ellipsis;
 }
 
 .sp-add-college-btn {
   min-height: 38px;
   white-space: nowrap;
+  flex: 0 0 auto;
+  justify-content: center;
 }
 
 .sp-empty-box {
@@ -4034,11 +4059,12 @@ button.cm-kpi-card:hover {
   .sp-cards-two-col {
     grid-template-columns: 1fr;
   }
-  .sp-add-college-bar {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .sp-add-college-bar .field,
+  .sp-add-college-bar .field:first-child {
+    flex: 1 1 calc(50% - 6px);
   }
   .sp-add-college-btn {
-    grid-column: 1 / -1;
+    flex: 1 1 calc(50% - 6px);
   }
 }
 
@@ -4058,7 +4084,14 @@ button.cm-kpi-card:hover {
     grid-template-columns: 1fr;
   }
   .sp-add-college-bar {
-    grid-template-columns: 1fr;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .sp-add-college-bar .field,
+  .sp-add-college-bar .field:first-child,
+  .sp-add-college-btn {
+    flex: 1 1 100%;
+    width: 100%;
   }
   .sp-kv-grid,
   .sp-detail-kv-wide {
@@ -4853,11 +4886,21 @@ button.cm-kpi-card:hover {
 }
 
 @media (max-width: 900px) {
+  .pf-page,
+  .pf-page > * {
+    min-width: 0;
+    max-width: 100%;
+  }
   .pf-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .pf-charts-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .pf-date-range,
+  .pf-filter-group {
+    width: 100%;
+    flex-wrap: wrap;
   }
   .pf-filter-actions {
     margin-left: 0;

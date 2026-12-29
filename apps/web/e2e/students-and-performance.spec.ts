@@ -42,7 +42,7 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
     await expect(page.getByText('Alpha Student 02')).toBeVisible()
   })
 
-  test('4, 5 & 6. Students Export CSV paginates full API dataset, Export Selected exports chosen rows, and verifies downloaded CSVs', async ({ page }) => {
+  test('4, 5 & 6. Students Export CSV calls /v1/students/export, Export Selected passes selected IDs, and verifies downloaded CSVs', async ({ page }) => {
     let exportRequests = 0
     let failExport = false
     let releaseFirstExport!: () => void
@@ -51,21 +51,18 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
     })
     await installMockApi(page, { initialUserEmail: 'owner@alpha.edu', studentExportBatchSize: 10 })
 
-    // Intercept /v1/students specifically when limit=100 to verify pagination, loading/disabled state, and error state
-    await page.route(`${API_ORIGIN}/v1/students*`, async (route) => {
-      const url = new URL(route.request().url())
-      if (url.searchParams.get('limit') === '100') {
-        exportRequests += 1
-        if (failExport) {
-          return route.fulfill({
-            status: 500,
-            contentType: 'application/json',
-            body: JSON.stringify({ error: 'Student export service failed' }),
-          })
-        }
-        if (exportRequests === 1) {
-          await firstExportGate
-        }
+    // Intercept /v1/students/export to verify loading/disabled state and error handling
+    await page.route(`${API_ORIGIN}/v1/students/export*`, async (route) => {
+      exportRequests += 1
+      if (failExport) {
+        return route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Student export service failed' }),
+        })
+      }
+      if (exportRequests === 1) {
+        await firstExportGate
       }
       return route.fallback()
     })
@@ -73,7 +70,7 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
     await page.goto('/#/students')
     await expect(page.getByText('Alpha Student 01')).toBeVisible()
 
-    // 1. Export CSV (full dataset = 24 rows across 3 paginated batch requests of 10, 10, 4)
+    // 1. Export CSV (full dataset = 24 rows from /v1/students/export)
     const exportBtn = page.getByRole('button', { name: /export csv/i })
     const downloadPromise = page.waitForEvent('download')
     await exportBtn.click()
@@ -101,11 +98,11 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
       'Consent',
       'Created At',
     ])
-    expect(allRows).toHaveLength(25) // 1 header + 24 paginated students
+    expect(allRows).toHaveLength(25) // 1 header + 24 students
     expect(allRows[1][1]).toBe('Alpha Student 01')
     expect(allRows[24][1]).toBe('Alpha Student 24')
-    expect(exportRequests).toBe(3)
-    await expect(page.getByRole('status')).toContainText(/exported 24 students to csv/i)
+    expect(exportRequests).toBe(1)
+    await expect(page.getByRole('status')).toContainText(/student csv exported from the server/i)
 
     // 2. Export Selected (2 rows checked)
     await page.getByRole('checkbox', { name: 'Select Alpha Student 01' }).check()
@@ -150,7 +147,7 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
       await expect(page.getByTestId('performance-dashboard')).toBeVisible()
       await expect(page.locator('button.profile-button')).toContainText(account.expectedRoleText)
 
-      const exportBtn = page.getByTestId('pf-export-csv')
+      const exportBtn = page.getByTestId('pf-header-export')
       await expect(exportBtn).toBeEnabled()
 
       const downloadPromise = page.waitForEvent('download')
@@ -168,7 +165,7 @@ test.describe('Phase 2 Students Filters & CSV Exports + Performance CSV Export',
       expect(rows[2][1]).toBe('Priya Nair')
       expect(rows[3][1]).toBe('Kiran Rao')
       expect(rows[4][1]).toBe('Alpha Engineering Drive 2026')
-      await expect(page.getByText(/exported performance report/i)).toBeVisible()
+      await expect(page.getByText(/performance csv exported from the server/i)).toBeVisible()
     }
   })
 })

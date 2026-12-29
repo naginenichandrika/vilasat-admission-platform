@@ -220,7 +220,7 @@ test.describe('Phase 3 Responsive & UX Verification', () => {
     perfMode = 'empty'
     await page.getByRole('button', { name: /try again/i }).click()
     await expect(page.getByTestId('performance-empty-state')).toBeVisible()
-    await expect(page.getByTestId('pf-export-csv')).toBeDisabled()
+    await expect(page.getByTestId('pf-header-export')).toBeDisabled()
 
     // 3. Working Hours / Schedule: Loading -> Error + Retry -> Empty
     let schedMode: 'delay_error' | 'empty' = 'delay_error'
@@ -291,12 +291,9 @@ test.describe('Phase 3 Responsive & UX Verification', () => {
     })
 
     await installMockApi(page, { initialUserEmail: 'owner@alpha.edu', studentExportBatchSize: 30 })
-    await page.route(`${API_ORIGIN}/v1/students*`, async (route) => {
-      const url = new URL(route.request().url())
-      if (url.searchParams.get('limit') === '100') {
-        exportCalls += 1
-        await gate
-      }
+    await page.route(`${API_ORIGIN}/v1/students/export*`, async (route) => {
+      exportCalls += 1
+      await gate
       return route.fallback()
     })
 
@@ -313,7 +310,7 @@ test.describe('Phase 3 Responsive & UX Verification', () => {
     releaseBatch()
     await downloadPromise
     expect(exportCalls).toBe(1)
-    await expect(page.getByRole('status')).toContainText(/exported 24 students to csv/i)
+    await expect(page.getByRole('status')).toContainText(/student csv exported from the server/i)
 
     // Colleges Export CSV download verification
     await page.goto('/#/colleges')

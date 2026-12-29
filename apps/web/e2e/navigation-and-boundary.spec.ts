@@ -61,7 +61,7 @@ test.describe('Phase 2 Lazy Navigation & Error Boundary E2E', () => {
 
     const alert = page.getByRole('alert')
     await expect(alert).toBeVisible()
-    await expect(alert).toContainText(/this dashboard could not be loaded cleanly/i)
+    await expect(alert).toContainText(/this section could not be displayed/i)
     await expect(page.getByRole('button', { name: /try again/i })).toBeVisible()
 
     // Navigating to another route resets DashboardErrorBoundary via resetKey={activePage}

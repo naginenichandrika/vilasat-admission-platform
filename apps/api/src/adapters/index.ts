@@ -1,4 +1,5 @@
 import { integrationStatus } from '../config.js'
+import { getCrmProvider } from './crm.js'
 import { getObjectStorageProvider } from './storage.js'
 import { getSpeechAIProvider } from './speech.js'
 import { getTelephonyProvider } from './telephony.js'
@@ -37,6 +38,14 @@ export function tryGetStorageProvider() {
     return { provider: getObjectStorageProvider(), error: null as string | null }
   } catch (error) {
     return { provider: null, error: error instanceof Error ? error.message : 'Object storage provider is unavailable.' }
+  }
+}
+
+export function tryGetCrmProvider() {
+  try {
+    return { provider: getCrmProvider(), error: null as string | null }
+  } catch (error) {
+    return { provider: null, error: error instanceof Error ? error.message : 'CRM provider is unavailable.' }
   }
 }
 

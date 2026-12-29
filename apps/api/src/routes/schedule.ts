@@ -38,6 +38,15 @@ export async function registerScheduleRoutes(app: FastifyInstance): Promise<void
     const parsed = settingsInput.safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Check the organization settings.', details: parsed.error.flatten() })
     const input = parsed.data
+    if (input.interestedWhatsappTemplateId) {
+      const template = await pool.query(
+        `SELECT 1 FROM whatsapp_message_templates WHERE id = $1 AND organization_id = $2`,
+        [input.interestedWhatsappTemplateId, access.organizationId],
+      )
+      if (!template.rowCount) {
+        return reply.code(400).send({ error: 'Choose a WhatsApp template from this organization.' })
+      }
+    }
     const before = await getOrganizationSettings(pool, access.organizationId)
     const result = await pool.query(
       `UPDATE organization_settings SET
@@ -56,6 +65,11 @@ export async function registerScheduleRoutes(app: FastifyInstance): Promise<void
          calling_window_end = COALESCE($14::time, calling_window_end),
          leaderboard_visibility = COALESCE($15, leaderboard_visibility),
          scoring_weights = COALESCE($16::jsonb, scoring_weights),
+         interested_whatsapp_enabled = COALESCE($17, interested_whatsapp_enabled),
+         interested_whatsapp_template_id = CASE WHEN $18::boolean THEN $19::uuid ELSE interested_whatsapp_template_id END,
+         auto_reassignment_mode = COALESCE($20, auto_reassignment_mode),
+         auto_reassignment_after_followups = COALESCE($21, auto_reassignment_after_followups),
+         daily_report_enabled = COALESCE($22, daily_report_enabled),
          updated_at = now()
        WHERE organization_id = $1
        RETURNING organization_id AS "organizationId"`,
@@ -67,6 +81,12 @@ export async function registerScheduleRoutes(app: FastifyInstance): Promise<void
         input.retryIntervalsMinutes ?? null, input.callingWindowStart ?? null,
         input.callingWindowEnd ?? null, input.leaderboardVisibility ?? null,
         input.scoringWeights ? JSON.stringify(input.scoringWeights) : null,
+        input.interestedWhatsappEnabled ?? null,
+        input.interestedWhatsappTemplateId !== undefined,
+        input.interestedWhatsappTemplateId ?? null,
+        input.autoReassignmentMode ?? null,
+        input.autoReassignmentAfterFollowups ?? null,
+        input.dailyReportEnabled ?? null,
       ],
     )
     if (!result.rowCount) return reply.code(404).send({ error: 'Organization settings not found.' })

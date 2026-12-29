@@ -1,3 +1,4 @@
+import type { Pool } from 'pg'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { pool } from '../lib/clients.js'
@@ -12,6 +13,10 @@ import {
 import { getOrganizationMetrics } from '../services/metrics.js'
 import { scoreCounsellors, type ScoringWeights } from '../services/scoring.js'
 import { generateHourlyReport, alignedInterval } from '../services/reports.js'
+import { generateDailyReport } from '../services/dailyReports.js'
+import { getRejectionReasonsReport } from '../services/reasonsReport.js'
+import { getPerformanceDashboard } from '../services/performance.js'
+import { parsePerformanceQuery, performanceCounsellorScope } from '../lib/performanceQuery.js'
 
 function parseDate(value: unknown, fallback: Date): Date {
   if (typeof value !== 'string') return fallback
@@ -25,7 +30,44 @@ function defaultRange(query: Record<string, unknown>): { from: Date; to: Date } 
   return { from, to }
 }
 
-export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<void> {
+export async function registerAnalyticsRoutes(
+  app: FastifyInstance,
+  dependencies?: {
+    db: Pool
+    getDashboard: typeof getPerformanceDashboard
+  },
+): Promise<void> {
+  app.get('/api/performance', async (request, reply) => {
+    const session = requireSession(request, reply)
+    if (!session) return
+
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
+
+    const parsed = parsePerformanceQuery(request.query)
+    if (!parsed.ok) {
+      return reply.code(400).send({ error: parsed.error })
+    }
+
+    const isAdmin = hasRole(session, ADMIN_ROLES)
+    const personalCounsellorId = performanceCounsellorScope(isAdmin, session.userId)
+
+    try {
+      const result = await (dependencies?.getDashboard ?? getPerformanceDashboard)(
+        dependencies?.db ?? pool,
+        organizationId,
+        parsed.value,
+        personalCounsellorId,
+      )
+      return reply.send(result)
+    } catch (error) {
+      if (error instanceof Error && error.message === 'Invalid performance date range.') {
+        return reply.code(400).send({ error: error.message })
+      }
+      throw error
+    }
+  })
+
   app.get('/v1/reports/overview', async (request, reply) => {
     const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
     if (!access) return
@@ -158,6 +200,94 @@ export async function registerAnalyticsRoutes(app: FastifyInstance): Promise<voi
     const report = await generateHourlyReport(pool, access.organizationId, start, end)
     if (!report) return reply.send({ generated: false, reason: 'A report for this interval already exists.' })
     return reply.code(201).send({ generated: true, report })
+  })
+
+  app.get('/v1/reports/daily', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
+    if (!access) return
+    const query = request.query as Record<string, unknown>
+    const { limit, offset } = parsePagination(query)
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/
+    const from = typeof query.from === 'string' && datePattern.test(query.from) ? query.from : null
+    const to = typeof query.to === 'string' && datePattern.test(query.to) ? query.to : null
+    const result = await pool.query(
+      `SELECT id, to_char(report_date, 'YYYY-MM-DD') AS "reportDate", metrics,
+              generated_at AS "generatedAt"
+         FROM daily_performance_reports
+        WHERE organization_id = $1
+          AND ($2::date IS NULL OR report_date >= $2::date)
+          AND ($3::date IS NULL OR report_date <= $3::date)
+        ORDER BY report_date DESC LIMIT $4 OFFSET $5`,
+      [access.organizationId, from, to, limit, offset],
+    )
+    return reply.send({ reports: result.rows, limit, offset })
+  })
+
+  app.post('/v1/reports/daily/run', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
+    if (!access) return
+    const parsed = z.object({
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    }).safeParse(request.body ?? {})
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose a report date in YYYY-MM-DD format.' })
+    const outcome = await generateDailyReport(pool, access.organizationId, parsed.data.date ?? null)
+    if (!outcome) return reply.code(500).send({ error: 'The daily report could not be generated.' })
+    return reply.code(outcome.created ? 201 : 200).send({ generated: outcome.created, report: outcome.report })
+  })
+
+  app.get('/v1/reports/reasons', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
+    if (!access) return
+    const query = request.query as Record<string, unknown>
+    const to = parseDate(query.to, new Date())
+    const from = parseDate(query.from, new Date(to.getTime() - 30 * 24 * 3_600_000))
+    if (to <= from) return reply.code(400).send({ error: 'The end of the range must be after the start.' })
+    const report = await getRejectionReasonsReport(pool, access.organizationId, from, to)
+    return reply.send(report)
+  })
+
+  app.get('/v1/reports/review-queue', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
+    if (!access) return
+    const query = request.query as Record<string, unknown>
+    const { limit, offset } = parsePagination(query)
+    const status = ['draft', 'reviewed', 'rejected'].includes(String(query.status))
+      ? String(query.status)
+      : 'draft'
+    const studentId = typeof query.studentId === 'string' && z.string().uuid().safeParse(query.studentId).success
+      ? query.studentId
+      : null
+    const result = await pool.query(
+      `SELECT cs.id, cs.student_id AS "studentId", s.full_name AS "studentName", s.phone,
+              cs.transcript_id AS "transcriptId", ct.status AS "transcriptStatus",
+              ct.transcript, cs.summary, cs.interest_level AS "interestLevel",
+              cs.budget_concern AS "budgetConcern", cs.admission_timeline AS "admissionTimeline",
+              cs.follow_up_recommendation AS "followUpRecommendation",
+              cs.rejection_reason AS "rejectionReason", cs.source,
+              cs.review_status AS "reviewStatus", cs.review_note AS "reviewNote",
+              cs.reviewed_by AS "reviewedBy", cs.reviewed_at AS "reviewedAt",
+              cs.edit_count AS "editCount", cs.model, cs.created_at AS "createdAt",
+              cs.updated_at AS "updatedAt"
+         FROM call_summaries cs
+         LEFT JOIN students s ON s.id = cs.student_id
+         LEFT JOIN call_transcripts ct ON ct.id = cs.transcript_id
+        WHERE cs.organization_id = $1 AND cs.review_status = $2
+          AND ($3::uuid IS NULL OR cs.student_id = $3::uuid)
+        ORDER BY cs.created_at DESC LIMIT $4 OFFSET $5`,
+      [access.organizationId, status, studentId, limit, offset],
+    )
+    const counts = await pool.query<{ review_status: string; count: number }>(
+      `SELECT review_status, count(*)::int AS count FROM call_summaries
+        WHERE organization_id = $1 GROUP BY review_status`,
+      [access.organizationId],
+    )
+    return reply.send({
+      summaries: result.rows,
+      counts: Object.fromEntries(counts.rows.map((row) => [row.review_status, Number(row.count)])),
+      status,
+      limit,
+      offset,
+    })
   })
 
   app.get('/v1/notifications', async (request, reply) => {

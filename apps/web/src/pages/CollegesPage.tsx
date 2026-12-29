@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   BookOpen,
@@ -58,6 +58,13 @@ import {
   type CollegeStatus,
   type LocalCollegeRecord,
 } from './collegesLocalStore'
+import {
+  formatPlacementValue,
+  parsePlacementsText,
+  parseRupeeAmountToPaise,
+  paiseToRupeeInput,
+  stringifyPlacements,
+} from './featureCompletion/featureCompletionModel'
 
 interface ApiCollegeRow {
   id: string
@@ -74,6 +81,9 @@ interface ApiCollegeRow {
   description?: string | null
   contactEmail?: string | null
   contactPhone?: string | null
+  callerIdentity?: string | null
+  placements?: Record<string, unknown> | null
+  hostelDetails?: string | null
 }
 
 interface ApiCourseRow {
@@ -87,6 +97,9 @@ interface ApiCourseRow {
   admissionProcess: string | null
   tuitionFeePaise: number | null
   hostelFeePaise: number | null
+  transportFeePaise?: number | null
+  otherFeePaise?: number | null
+  scholarshipDetails?: string | null
   status: string
 }
 
@@ -114,15 +127,23 @@ interface CollegeView {
   contactPhone: string
   contactEmail: string
   website: string
+  callerIdentity: string
+  placements: Record<string, unknown>
+  hostelDetails: string
   status: CollegeStatus
   courseCount: number
   courses: Array<{
     id: string
     name: string
+    specialization?: string
     degree: string
     duration: string
     eligibility: string
     fees: string
+    hostelFeePaise?: number | null
+    transportFeePaise?: number | null
+    otherFeePaise?: number | null
+    scholarshipDetails?: string
     entranceExam?: string
     admissionRequirements?: string
     status: string
@@ -142,12 +163,32 @@ interface CollegeView {
 interface CourseDraft {
   id?: string
   name: string
+  specialization: string
   degree: string
   duration: string
   eligibility: string
   fees: string
+  hostelFees: string
+  transportFees: string
+  otherFees: string
+  scholarshipDetails: string
   entranceExam: string
   admissionRequirements: string
+}
+
+const EMPTY_COURSE_DRAFT: CourseDraft = {
+  name: '',
+  specialization: '',
+  degree: '',
+  duration: '',
+  eligibility: '',
+  fees: '',
+  hostelFees: '',
+  transportFees: '',
+  otherFees: '',
+  scholarshipDetails: '',
+  entranceExam: '',
+  admissionRequirements: '',
 }
 
 interface FormErrors {
@@ -158,6 +199,7 @@ interface FormErrors {
   contactPhone?: string
   contactEmail?: string
   website?: string
+  placements?: string
   courses?: string
 }
 
@@ -196,6 +238,9 @@ function mapLocalToView(record: LocalCollegeRecord): CollegeView {
     contactPhone: record.contactPhone,
     contactEmail: record.contactEmail,
     website: record.website,
+    callerIdentity: record.callerIdentity ?? '',
+    placements: record.placements ?? {},
+    hostelDetails: record.hostelDetails ?? '',
     status: record.status,
     courseCount: activeCourses.length,
     courses: activeCourses,
@@ -223,10 +268,15 @@ function mapApiToView(
   const mappedCourses = activeCourses.map((c) => ({
     id: c.id,
     name: c.specialization ? `${c.name} · ${c.specialization}` : c.name,
+    specialization: c.specialization ?? undefined,
     degree: c.degreeLevel ?? '—',
     duration: c.durationYears ? `${c.durationYears} Years` : '—',
     eligibility: c.eligibility ?? 'Not recorded',
     fees: c.tuitionFeePaise != null ? `${formatMoney(c.tuitionFeePaise)} tuition` : 'Not recorded',
+    hostelFeePaise: c.hostelFeePaise ?? null,
+    transportFeePaise: c.transportFeePaise ?? null,
+    otherFeePaise: c.otherFeePaise ?? null,
+    scholarshipDetails: c.scholarshipDetails ?? undefined,
     entranceExam: c.entranceExam ?? undefined,
     admissionRequirements: c.admissionProcess ?? undefined,
     status: c.status,
@@ -247,6 +297,9 @@ function mapApiToView(
     contactPhone: row.contactPhone ?? '',
     contactEmail: row.contactEmail ?? '',
     website: row.website ?? '',
+    callerIdentity: row.callerIdentity ?? '',
+    placements: row.placements ?? {},
+    hostelDetails: row.hostelDetails ?? '',
     status: row.status === 'archived' ? 'inactive' : 'active',
     courseCount: courses.length > 0 ? activeCourses.length : (row.courseCount ?? 0),
     courses: mappedCourses,
@@ -348,7 +401,12 @@ function validateCollegeDraft(
   }
 
   const hasPartialCourse = courses.some(
-    (c) => !c.name.trim() && Boolean(c.degree.trim() || c.duration.trim() || c.eligibility.trim() || c.fees.trim() || c.entranceExam.trim()),
+    (c) => !c.name.trim() && Boolean(
+      c.degree.trim() || c.duration.trim() || c.eligibility.trim() || c.fees.trim()
+      || c.specialization.trim() || c.hostelFees.trim() || c.transportFees.trim()
+      || c.otherFees.trim() || c.scholarshipDetails.trim() || c.entranceExam.trim()
+      || c.admissionRequirements.trim(),
+    ),
   )
   if (hasPartialCourse) {
     errors.courses = 'Each course row with details must include a Course Name, or remove the empty row.'
@@ -1635,6 +1693,32 @@ function CollegeDetailsPanel({
             </dl>
           </section>
 
+          {/* C2. Counselling Automation & Campus Details */}
+          <section className="cm-detail-section" data-testid="college-extended-details">
+            <h4>Counselling &amp; Campus Details</h4>
+            <dl className="cm-detail-kv">
+              <dt><Phone size={14} /> Caller ID (outbound)</dt>
+              <dd>{college.callerIdentity || 'Not configured'}</dd>
+              <dt><Building2 size={14} /> Hostel Details</dt>
+              <dd>{college.hostelDetails || 'Not recorded'}</dd>
+            </dl>
+            <div style={{ marginTop: 8 }}>
+              <strong style={{ fontSize: 13 }}>Placements</strong>
+              {Object.keys(college.placements ?? {}).length === 0 ? (
+                <p className="cm-muted-note">No placement highlights recorded.</p>
+              ) : (
+                <dl className="cm-detail-kv">
+                  {Object.entries(college.placements).map(([label, value]) => (
+                    <Fragment key={label}>
+                      <dt>{label}</dt>
+                      <dd>{formatPlacementValue(value)}</dd>
+                    </Fragment>
+                  ))}
+                </dl>
+              )}
+            </div>
+          </section>
+
           {/* D. Courses Offered & Course Management */}
           <section className="cm-detail-section">
             <div className="cm-section-title-row">
@@ -1706,6 +1790,21 @@ function CollegeDetailsPanel({
                       <div className="cm-course-elig">
                         <strong>Admission Requirements:</strong> {course.admissionRequirements || college.admissionProcess || 'Submit academic transcripts and ID proof.'}
                       </div>
+                      {(course.hostelFeePaise != null || course.transportFeePaise != null || course.otherFeePaise != null) && (
+                        <div className="cm-course-elig">
+                          <strong>Additional Fees:</strong>{' '}
+                          {[
+                            course.hostelFeePaise != null ? `Hostel ${formatMoney(course.hostelFeePaise)}` : null,
+                            course.transportFeePaise != null ? `Transport ${formatMoney(course.transportFeePaise)}` : null,
+                            course.otherFeePaise != null ? `Other ${formatMoney(course.otherFeePaise)}` : null,
+                          ].filter(Boolean).join(' · ')}
+                        </div>
+                      )}
+                      {course.scholarshipDetails && (
+                        <div className="cm-course-elig">
+                          <strong>Scholarship:</strong> {course.scholarshipDetails}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1896,8 +1995,12 @@ function ApiQuickCampaignForm({
   )
 }
 
-function emptyCourseDraft(): CourseDraft {
-  return { name: '', degree: '', duration: '', eligibility: '', fees: '', entranceExam: '', admissionRequirements: '' }
+function courseBaseName(course: { name: string; specialization?: string }): string {
+  const spec = course.specialization?.trim()
+  if (spec && course.name.endsWith(` · ${spec}`)) {
+    return course.name.slice(0, -(spec.length + 3))
+  }
+  return course.name
 }
 
 function CollegeFormModal({
@@ -1941,21 +2044,29 @@ function CollegeFormModal({
   const [contactPhone, setContactPhone] = useState(initialCollege?.contactPhone ?? '')
   const [contactEmail, setContactEmail] = useState(initialCollege?.contactEmail ?? '')
   const [website, setWebsite] = useState(initialCollege?.website ?? '')
+  const [callerIdentity, setCallerIdentity] = useState(initialCollege?.callerIdentity ?? '')
+  const [placementsText, setPlacementsText] = useState(() => stringifyPlacements(initialCollege?.placements))
+  const [hostelDetails, setHostelDetails] = useState(initialCollege?.hostelDetails ?? '')
 
   const [courses, setCourses] = useState<CourseDraft[]>(() => {
     if (initialCollege && initialCollege.courses.length > 0) {
       return initialCollege.courses.map((c) => ({
         id: c.id,
-        name: c.name,
+        name: courseBaseName(c),
+        specialization: c.specialization ?? '',
         degree: c.degree === '—' ? '' : c.degree,
         duration: c.duration === '—' ? '' : c.duration,
         eligibility: c.eligibility === 'Not recorded' ? '' : c.eligibility,
         fees: c.fees === 'Not recorded' ? '' : c.fees,
+        hostelFees: paiseToRupeeInput(c.hostelFeePaise),
+        transportFees: paiseToRupeeInput(c.transportFeePaise),
+        otherFees: paiseToRupeeInput(c.otherFeePaise),
+        scholarshipDetails: c.scholarshipDetails ?? '',
         entranceExam: c.entranceExam ?? '',
         admissionRequirements: c.admissionRequirements ?? '',
       }))
     }
-    return [emptyCourseDraft()]
+    return [{ ...EMPTY_COURSE_DRAFT }]
   })
 
   const [eligibilityQualification, setEligibilityQualification] = useState(
@@ -1983,15 +2094,21 @@ function CollegeFormModal({
   }
 
   function addCourseRow() {
-    setCourses((prev) => [...prev, emptyCourseDraft()])
+    setCourses((prev) => [...prev, { ...EMPTY_COURSE_DRAFT }])
   }
 
   function removeCourseRow(index: number) {
-    setCourses((prev) => (prev.length <= 1 ? [emptyCourseDraft()] : prev.filter((_, idx) => idx !== index)))
+    setCourses((prev) => (prev.length <= 1 ? [{ ...EMPTY_COURSE_DRAFT }] : prev.filter((_, idx) => idx !== index)))
   }
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
+
+    const placements = parsePlacementsText(placementsText)
+    if (!placements.ok) {
+      setErrors({ placements: placements.error, summary: 'Placements must be a valid JSON object.' })
+      return
+    }
 
     const payload: CollegeInputPayload = {
       name,
@@ -2007,13 +2124,21 @@ function CollegeFormModal({
       contactPhone,
       contactEmail,
       website,
+      callerIdentity: callerIdentity.trim(),
+      placements: placements.value,
+      hostelDetails: hostelDetails.trim(),
       courses: courses.map((c) => ({
         id: c.id,
         name: c.name,
+        specialization: c.specialization.trim() || undefined,
         degree: c.degree,
         duration: c.duration,
         eligibility: c.eligibility,
         fees: c.fees,
+        hostelFeePaise: parseRupeeAmountToPaise(c.hostelFees),
+        transportFeePaise: parseRupeeAmountToPaise(c.transportFees),
+        otherFeePaise: parseRupeeAmountToPaise(c.otherFees),
+        scholarshipDetails: c.scholarshipDetails.trim() || undefined,
         entranceExam: c.entranceExam,
         admissionRequirements: c.admissionRequirements,
       })),
@@ -2064,6 +2189,9 @@ function CollegeFormModal({
             contactPhone: contactPhone.trim() || undefined,
             description: description.trim() || undefined,
             status: status === 'active' ? 'active' : 'archived',
+            callerIdentity: callerIdentity.trim(),
+            placements: placements.value,
+            hostelDetails: hostelDetails.trim(),
           }),
         })
         await onSaved(null)
@@ -2082,22 +2210,30 @@ function CollegeFormModal({
             contactPhone: contactPhone.trim() || undefined,
             description: description.trim() || undefined,
             status: status === 'active' ? 'active' : 'archived',
+            callerIdentity: callerIdentity.trim() || undefined,
+            placements: placements.value,
+            hostelDetails: hostelDetails.trim() || undefined,
           }),
         })
         for (const course of courses) {
           if (!course.name.trim()) continue
           const durationNum = Number.parseFloat(course.duration)
-          const numericFee = Number(course.fees.replace(/[^\d.]/g, ''))
+          const numericFee = parseRupeeAmountToPaise(course.fees)
           await apiRequest(`/v1/colleges/${created.college.id}/courses`, {
             method: 'POST',
             body: JSON.stringify({
               name: course.name.trim(),
+              specialization: course.specialization.trim() || undefined,
               degreeLevel: course.degree.trim() || undefined,
               durationYears: Number.isFinite(durationNum) && durationNum >= 0 && durationNum <= 10 ? durationNum : undefined,
               eligibility: course.eligibility.trim() || undefined,
               entranceExam: course.entranceExam.trim() || undefined,
               admissionProcess: admissionProcess.trim() || undefined,
-              tuitionFeePaise: Number.isFinite(numericFee) && numericFee > 0 ? Math.round(numericFee * 100) : undefined,
+              tuitionFeePaise: numericFee && numericFee > 0 ? numericFee : undefined,
+              hostelFeePaise: parseRupeeAmountToPaise(course.hostelFees),
+              transportFeePaise: parseRupeeAmountToPaise(course.transportFees),
+              otherFeePaise: parseRupeeAmountToPaise(course.otherFees),
+              scholarshipDetails: course.scholarshipDetails.trim() || undefined,
             }),
           })
         }
@@ -2361,6 +2497,44 @@ function CollegeFormModal({
           </div>
         </fieldset>
 
+        <fieldset className="cm-fieldset" data-testid="college-automation-details-form">
+          <legend>Counselling Automation &amp; Campus Details</legend>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="college-form-caller-identity">Approved Outbound Caller ID</label>
+              <input
+                id="college-form-caller-identity"
+                value={callerIdentity}
+                onChange={(e) => setCallerIdentity(e.target.value)}
+                placeholder="e.g. +91 80 4000 1234 (Exotel ExoPhone)"
+              />
+              <span className="field-hint">Used as default caller ID for click-to-call when a campaign/college is linked.</span>
+            </div>
+            <div className="field full">
+              <label htmlFor="college-form-placements">Placement Highlights (JSON object)</label>
+              <textarea
+                id="college-form-placements"
+                rows={3}
+                value={placementsText}
+                onChange={(e) => setPlacementsText(e.target.value)}
+                placeholder={'{\n  "highestPackage": "₹12 LPA",\n  "placementRate": "92%"\n}'}
+                aria-invalid={Boolean(errors.placements)}
+              />
+              {errors.placements && <span className="cm-field-error">{errors.placements}</span>}
+            </div>
+            <div className="field full">
+              <label htmlFor="college-form-hostel">Hostel Details</label>
+              <textarea
+                id="college-form-hostel"
+                rows={2}
+                value={hostelDetails}
+                onChange={(e) => setHostelDetails(e.target.value)}
+                placeholder="Hostel availability, fees, mess and room sharing details shared with students."
+              />
+            </div>
+          </div>
+        </fieldset>
+
         {/* 4. Academic Information */}
         <fieldset className="cm-fieldset">
           <div className="cm-fieldset-head">
@@ -2395,6 +2569,15 @@ function CollegeFormModal({
                     />
                   </div>
                   <div className="field">
+                    <label htmlFor={`course-spec-${idx}`}>Specialization</label>
+                    <input
+                      id={`course-spec-${idx}`}
+                      value={course.specialization}
+                      onChange={(e) => updateCourse(idx, 'specialization', e.target.value)}
+                      placeholder="e.g. AI & Machine Learning"
+                    />
+                  </div>
+                  <div className="field">
                     <label htmlFor={`course-degree-${idx}`}>Degree</label>
                     <input
                       id={`course-degree-${idx}`}
@@ -2413,12 +2596,48 @@ function CollegeFormModal({
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor={`course-fees-${idx}`}>Fees</label>
+                    <label htmlFor={`course-fees-${idx}`}>Tuition Fees (₹ per year)</label>
                     <input
                       id={`course-fees-${idx}`}
                       value={course.fees}
                       onChange={(e) => updateCourse(idx, 'fees', e.target.value)}
-                      placeholder="e.g. ₹1,80,000 / year"
+                      placeholder="e.g. 180000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`course-hostel-fees-${idx}`}>Hostel Fees (₹)</label>
+                    <input
+                      id={`course-hostel-fees-${idx}`}
+                      value={course.hostelFees}
+                      onChange={(e) => updateCourse(idx, 'hostelFees', e.target.value)}
+                      placeholder="e.g. 80000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`course-transport-fees-${idx}`}>Transport Fees (₹)</label>
+                    <input
+                      id={`course-transport-fees-${idx}`}
+                      value={course.transportFees}
+                      onChange={(e) => updateCourse(idx, 'transportFees', e.target.value)}
+                      placeholder="e.g. 20000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`course-other-fees-${idx}`}>Other Fees (₹)</label>
+                    <input
+                      id={`course-other-fees-${idx}`}
+                      value={course.otherFees}
+                      onChange={(e) => updateCourse(idx, 'otherFees', e.target.value)}
+                      placeholder="e.g. 5000"
+                    />
+                  </div>
+                  <div className="field full">
+                    <label htmlFor={`course-scholarship-${idx}`}>Scholarship Details</label>
+                    <input
+                      id={`course-scholarship-${idx}`}
+                      value={course.scholarshipDetails}
+                      onChange={(e) => updateCourse(idx, 'scholarshipDetails', e.target.value)}
+                      placeholder="e.g. Merit scholarship up to 25% for 90%+ in 10+2"
                     />
                   </div>
                   <div className="field">
@@ -2621,10 +2840,15 @@ function CourseEditorModal({
   onClose: () => void
   onSaved: (updated: CollegeView | null) => void
 }) {
-  const [name, setName] = useState(initialCourse?.name ?? '')
+  const [name, setName] = useState(initialCourse ? courseBaseName(initialCourse) : '')
+  const [specialization, setSpecialization] = useState(initialCourse?.specialization ?? '')
   const [degree, setDegree] = useState(initialCourse?.degree === '—' ? '' : (initialCourse?.degree ?? ''))
   const [duration, setDuration] = useState(initialCourse?.duration === '—' ? '' : (initialCourse?.duration ?? ''))
   const [fees, setFees] = useState(initialCourse?.fees === 'Not recorded' ? '' : (initialCourse?.fees ?? ''))
+  const [hostelFees, setHostelFees] = useState(paiseToRupeeInput(initialCourse?.hostelFeePaise))
+  const [transportFees, setTransportFees] = useState(paiseToRupeeInput(initialCourse?.transportFeePaise))
+  const [otherFees, setOtherFees] = useState(paiseToRupeeInput(initialCourse?.otherFeePaise))
+  const [scholarshipDetails, setScholarshipDetails] = useState(initialCourse?.scholarshipDetails ?? '')
   const [eligibility, setEligibility] = useState(initialCourse?.eligibility === 'Not recorded' ? '' : (initialCourse?.eligibility ?? ''))
   const [entranceExam, setEntranceExam] = useState(initialCourse?.entranceExam ?? '')
   const [admissionRequirements, setAdmissionRequirements] = useState(initialCourse?.admissionRequirements ?? '')
@@ -2640,6 +2864,13 @@ function CourseEditorModal({
     setSaving(true)
     setError(null)
     try {
+      const extraFields = {
+        specialization: specialization.trim() || undefined,
+        hostelFeePaise: parseRupeeAmountToPaise(hostelFees),
+        transportFeePaise: parseRupeeAmountToPaise(transportFees),
+        otherFeePaise: parseRupeeAmountToPaise(otherFees),
+        scholarshipDetails: scholarshipDetails.trim() || undefined,
+      }
       if (!apiMode) {
         const record = mode === 'edit' && initialCourse
           ? localUpdateCourse(collegeId, initialCourse.id, {
@@ -2650,6 +2881,7 @@ function CourseEditorModal({
             eligibility,
             entranceExam,
             admissionRequirements,
+            ...extraFields,
           })
           : localAddCourse(collegeId, {
             name,
@@ -2659,12 +2891,13 @@ function CourseEditorModal({
             eligibility,
             entranceExam,
             admissionRequirements,
+            ...extraFields,
           })
         onSaved(mapLocalToView(record))
         return
       }
       const durationNum = Number.parseFloat(duration)
-      const numericFee = Number(fees.replace(/[^\d.]/g, ''))
+      const numericFee = parseRupeeAmountToPaise(fees)
       if (mode === 'edit' && initialCourse) {
         await apiRequest(`/v1/colleges/${collegeId}/courses/${initialCourse.id}`, {
           method: 'PATCH',
@@ -2675,7 +2908,8 @@ function CourseEditorModal({
             eligibility: eligibility.trim() || undefined,
             entranceExam: entranceExam.trim() || undefined,
             admissionProcess: admissionRequirements.trim() || undefined,
-            tuitionFeePaise: Number.isFinite(numericFee) && numericFee > 0 ? Math.round(numericFee * 100) : undefined,
+            tuitionFeePaise: numericFee && numericFee > 0 ? numericFee : undefined,
+            ...extraFields,
           }),
         })
       } else {
@@ -2688,7 +2922,8 @@ function CourseEditorModal({
             eligibility: eligibility.trim() || undefined,
             entranceExam: entranceExam.trim() || undefined,
             admissionProcess: admissionRequirements.trim() || undefined,
-            tuitionFeePaise: Number.isFinite(numericFee) && numericFee > 0 ? Math.round(numericFee * 100) : undefined,
+            tuitionFeePaise: numericFee && numericFee > 0 ? numericFee : undefined,
+            ...extraFields,
           }),
         })
       }
@@ -2719,6 +2954,15 @@ function CourseEditorModal({
             />
           </div>
           <div className="field">
+            <label htmlFor="cm-course-edit-spec">Specialization</label>
+            <input
+              id="cm-course-edit-spec"
+              value={specialization}
+              onChange={(e) => setSpecialization(e.target.value)}
+              placeholder="e.g. Artificial Intelligence"
+            />
+          </div>
+          <div className="field">
             <label htmlFor="cm-course-edit-degree">Degree</label>
             <input
               id="cm-course-edit-degree"
@@ -2737,12 +2981,48 @@ function CourseEditorModal({
             />
           </div>
           <div className="field">
-            <label htmlFor="cm-course-edit-fees">Course Fees</label>
+            <label htmlFor="cm-course-edit-fees">Course Fees (Tuition ₹)</label>
             <input
               id="cm-course-edit-fees"
               value={fees}
               onChange={(e) => setFees(e.target.value)}
-              placeholder="e.g. ₹1,80,000 / year"
+              placeholder="e.g. 180000"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cm-course-edit-hostel-fees">Hostel Fees (₹)</label>
+            <input
+              id="cm-course-edit-hostel-fees"
+              value={hostelFees}
+              onChange={(e) => setHostelFees(e.target.value)}
+              placeholder="e.g. 80000"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cm-course-edit-transport-fees">Transport Fees (₹)</label>
+            <input
+              id="cm-course-edit-transport-fees"
+              value={transportFees}
+              onChange={(e) => setTransportFees(e.target.value)}
+              placeholder="e.g. 20000"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="cm-course-edit-other-fees">Other Fees (₹)</label>
+            <input
+              id="cm-course-edit-other-fees"
+              value={otherFees}
+              onChange={(e) => setOtherFees(e.target.value)}
+              placeholder="e.g. 5000"
+            />
+          </div>
+          <div className="field full">
+            <label htmlFor="cm-course-edit-scholarship">Scholarship Details</label>
+            <input
+              id="cm-course-edit-scholarship"
+              value={scholarshipDetails}
+              onChange={(e) => setScholarshipDetails(e.target.value)}
+              placeholder="e.g. Merit scholarship up to 25% for 90%+ in 10+2"
             />
           </div>
           <div className="field full">

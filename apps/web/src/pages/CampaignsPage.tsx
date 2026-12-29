@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react'
 import { Dialog, EmptyPanel, ErrorNotice } from './common'
+import { CampaignInterestPanel } from './featureCompletion/CampaignInterestPanel'
 import {
   CAMPAIGN_SOURCES,
   CAMPAIGN_STATUSES,
@@ -119,6 +120,8 @@ export function CampaignsPage({
   onDelete,
   onRun,
   onNotify,
+  apiMode,
+  canManage,
 }: {
   campaigns: Campaign[]
   eligibleCount: number
@@ -128,6 +131,8 @@ export function CampaignsPage({
   onDelete: (id: string) => void
   onRun: (campaign: Campaign) => void
   onNotify: (message: string) => void
+  apiMode?: boolean
+  canManage?: boolean
 }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'All' | CampaignStatus>('All')
@@ -284,6 +289,8 @@ export function CampaignsPage({
           </div>
         </div>
       </header>
+
+      <CampaignInterestPanel apiMode={Boolean(apiMode)} canManage={Boolean(canManage)} />
 
       {/* 4 Dynamic Dashboard Summary Cards */}
       <section className="cp-kpi-grid" aria-label="Campaign dashboard metrics">

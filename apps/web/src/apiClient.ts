@@ -43,3 +43,35 @@ export async function apiRequest<T>(path: string, init?: RequestInit): Promise<T
   }
   return payload as T
 }
+
+/**
+ * Downloads an authenticated API file (for example a CSV export) and returns
+ * its blob plus the server-provided filename.
+ */
+export async function apiDownload(path: string): Promise<{ blob: Blob; filename: string }> {
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(30_000),
+    })
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError') {
+      throw new Error(`The API download ${path} timed out after 30 seconds.`)
+    }
+    throw new Error(`Could not connect to the API at ${API_BASE_URL}. Check that it is running and reachable from this browser.`)
+  }
+  if (!response.ok) {
+    let message = `The API download failed (${response.status}).`
+    try {
+      const payload = await response.json() as { error?: unknown }
+      if (typeof payload.error === 'string') message = payload.error
+    } catch {
+      // Keep the generic status message for non-JSON error responses.
+    }
+    throw new Error(message)
+  }
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const match = /filename="?([^";]+)"?/i.exec(disposition)
+  return { blob: await response.blob(), filename: match?.[1] ?? 'download.csv' }
+}

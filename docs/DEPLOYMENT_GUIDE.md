@@ -36,7 +36,30 @@ SESSION_TTL_SECONDS=43200
 EMAIL_CODE_SECRET=<32+ random chars, unique>
 GMAIL_USER=...
 GMAIL_APP_PASSWORD=...
+EMAIL_FROM_NAME=Vilasat
+ALLOW_ORG_REGISTRATION=bootstrap   # bootstrap | false | true (see below)
+EMAIL_NOTIFICATIONS_ENABLED=true   # operational emails; no-op without Gmail
 ```
+
+Single-organization operation:
+
+- `ALLOW_ORG_REGISTRATION=bootstrap` (default) allows creating the first
+  organization only; once an organization exists, `/v1/auth/register` and
+  `/v1/auth/verify-registration` reject new signups and the web app hides
+  "Register your organization". Use `false` to close public registration
+  explicitly after bootstrap, or `true` only if multi-organization signup is
+  deliberately wanted. `GET /v1/auth/registration-status` returns `{ enabled }`.
+- Owners add counsellors via Team invitations; the frontend hides platform-admin
+  navigation/routes and rejects `platform_admin` sessions, and the
+  subscription/plans UI is removed. Backend `/v1/plans`, `/v1/billing/*`,
+  platform-admin routes and the Razorpay webhook remain for compatibility but
+  are unused by the UI.
+- `EMAIL_NOTIFICATIONS_ENABLED=true` queues operational emails (daily reports,
+  reassignments, approvals) through an in-process retry queue (3 attempts).
+  Transactional emails (verification/reset codes, invitations) require
+  `GMAIL_USER` + `GMAIL_APP_PASSWORD`. Synthetic/reserved domains (`.test`,
+  `.example`, `.invalid`, `localhost`, `example.com/.org/.net`) are always
+  refused for email, even when Gmail is configured.
 
 Billing (if enabled):
 
@@ -58,7 +81,10 @@ JOBS_POLL_SECONDS=60
 ```
 
 Integrations: leave provider values at `mock`/`disabled` until the corresponding
-account and credentials are verified. See `INTEGRATION_GUIDE.md`.
+account and credentials are verified. See `INTEGRATION_GUIDE.md` and
+`CREDENTIAL_HANDOVER.md`; run `scripts/check-integration-env.ps1` to check
+credential presence/format without printing values. S3 storage is currently
+blocked in code until presigning is implemented.
 
 > Production startup fails if `EMAIL_CODE_SECRET` is the development/example value.
 > Configure `COOKIE_SECURE=true` behind HTTPS or sessions will not persist.
@@ -82,13 +108,16 @@ Verify:
 
 ```sql
 SELECT version, applied_at FROM schema_migrations ORDER BY version;
--- must include 001..006
+-- must include 001..007
 ```
 
 **Rollback:** `npm run migrate:prod -- --down 006_workday_end.sql` restores the
-previous workday end. `npm run migrate:prod -- --down 005_operations.sql` drops
-operational tables and columns; take a snapshot first. Prefer forward-fix
-migrations for production.
+previous workday end. `npm run migrate:prod -- --down 007_feature_completion.sql`
+removes the feature-completion schema additions (new columns/tables); take a
+snapshot first and prefer forward-fix migrations in production. Avoid rolling
+back `007` while code expecting the new columns/tables is still serving traffic.
+`npm run migrate:prod -- --down 005_operations.sql` drops operational tables and
+columns; take a snapshot first.
 
 ---
 
@@ -139,6 +168,10 @@ against localhost.
 - For cleaner separation, run one worker service with `JOBS_ENABLED=true` and set
   `JOBS_ENABLED=false` on web replicas.
 - Jobs: missed follow-ups, retry materialisation, WhatsApp queue, hourly reports.
+- For the single-consultancy target (1 owner + 50+ counsellors, 7,500 calls/day,
+  15,000+ minutes/day), the synthetic local benchmark is `npm run benchmark:scale`
+  in `apps/api` (seeds a throwaway org, measures API/report/export timings, then
+  cleans up; it requires the API with mock overrides and refuses production).
 - If volume grows, move to a queue system (e.g. BullMQ) — documented upgrade path,
   not currently implemented.
 
@@ -147,13 +180,24 @@ against localhost.
 ## 7. Post-deploy verification
 
 1. `GET /healthz` → ok (DB + Redis).
-2. `GET /v1/plans` → prices.
-3. Login flow works over HTTPS (cookie `Secure`, `HttpOnly`, `SameSite`).
-4. `GET /v1/integrations/status` shows expected providers and `live` flags.
+2. `GET /v1/auth/registration-status` → `{ "enabled": false }` once the single
+   organization exists (with `ALLOW_ORG_REGISTRATION=false` or `bootstrap`).
+3. Login flow works over HTTPS (cookie `Secure`, `HttpOnly`, `SameSite`); a
+   platform-admin login is rejected by the web workspace.
+4. `GET /v1/integrations/status` shows expected providers and `live` flags;
+   unverified providers must remain `mock`/`live: false`.
 5. Create a student, record an outcome, confirm metrics update.
-6. Confirm `/v1/me/access` and the working-hours gate behave for a counsellor.
-7. Send a test webhook with a bad signature → 401.
-8. Check logs for scheduler errors and migration version.
+6. As owner/manager, check `GET /api/performance` and both CSV exports
+   (`/v1/reports/export?from=&to=` and `/v1/students/export`); confirm downloads
+   and `X-Export-Row-Count`, and that audit logs contain `reports.exported` /
+   `students.exported`.
+7. Confirm `/v1/me/access` and the working-hours gate behave for a counsellor;
+   counsellor `/v1/students/export` returns only assigned students.
+8. Send a test webhook with a bad signature → 401; an unconfigured secret → 503.
+9. Check logs for scheduler errors and the migration version; confirm no
+   unexpected email attempts for `.test` addresses.
+10. With Gmail configured and an owner-approved real inbox, verify one
+    transactional email (e.g. password reset) and one operational notification.
 
 ---
 
@@ -173,7 +217,11 @@ against localhost.
 - [ ] `COOKIE_SECURE=true`, `APP_ORIGIN` exactly the web origin.
 - [ ] HTTPS only; HSTS at the CDN/LB.
 - [ ] Least-privilege DB user; no superuser for the app.
-- [ ] Webhook secrets set and rotated.
+- [ ] Webhook secrets set and rotated (`TELEPHONY_WEBHOOK_SECRET`, `META_APP_SECRET`, `RAZORPAY_WEBHOOK_SECRET` if used, WhatsApp verify token).
+- [ ] `ALLOW_ORG_REGISTRATION=false` (or `bootstrap`) for the single organization; public signup closed after owner is created.
+- [ ] `EMAIL_CODE_SECRET` unique per environment; Gmail uses an App Password, not the account password.
+- [ ] `scripts/check-integration-env.ps1` reports no unexpected `INCOMPLETE`/`BLOCKED` entries and no duplicate env keys.
+- [ ] Live providers only switched on after owner-approved test targets and the checklist in `CREDENTIAL_HANDOVER.md`.
 - [ ] Provider tokens scoped to the minimum permissions.
 - [ ] Logs do not contain passwords, tokens or full phone numbers where avoidable.
 - [ ] Rate limiting/monitoring on auth and webhook endpoints.

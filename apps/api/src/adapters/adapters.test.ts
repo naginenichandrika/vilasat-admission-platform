@@ -9,6 +9,7 @@ process.env.WHATSAPP_PROVIDER = 'mock'
 process.env.TELEPHONY_PROVIDER = 'mock'
 process.env.SPEECH_AI_PROVIDER = 'mock'
 process.env.OBJECT_STORAGE_PROVIDER = 'mock'
+process.env.CRM_PROVIDER = 'mock'
 
 test('mock providers never claim live delivery', async () => {
   const { getWhatsAppProvider } = await import('./whatsapp.js')
@@ -47,6 +48,25 @@ test('mock providers never claim live delivery', async () => {
   assert.match(target.key, /^org-1\/.+-brochure_final\.pdf$/)
   assert.equal(target.uploadUrl, null)
   assert.equal(target.publicUrl, null)
+
+  const { getCrmProvider } = await import('./crm.js')
+  const crm = getCrmProvider()
+  assert.equal(crm.live, false)
+  const pushed = await crm.pushLead({
+    organizationId: 'org-1',
+    studentId: '11111111-1111-4111-8111-111111111111',
+    fullName: 'QA Student',
+    phone: '+919876500001',
+    email: null,
+    city: null,
+    status: 'Interested',
+    source: 'manual',
+    preferredCourse: null,
+    rejectionReason: null,
+    updatedAt: '2026-12-22T00:00:00.000Z',
+  })
+  assert.equal(pushed.mock, true)
+  assert.match(pushed.externalRecordId ?? '', /^mock-crm-/)
 })
 
 test('integration status is honest about missing live credentials', async () => {
@@ -57,6 +77,8 @@ test('integration status is honest about missing live credentials', async () => 
   assert.equal(status.telephony.live, false)
   assert.equal(status.meta_ads.live, false)
   assert.equal(status.object_storage.live, false)
+  assert.equal(status.crm.live, false)
+  assert.equal(status.crm.provider, 'mock')
 })
 
 test('disabled providers refuse to run instead of pretending', async () => {

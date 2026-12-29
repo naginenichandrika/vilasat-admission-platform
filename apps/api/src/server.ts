@@ -2,10 +2,11 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import cookie from '@fastify/cookie'
 import cors from '@fastify/cors'
-import nodemailer from 'nodemailer'
 import { z } from 'zod'
 import { config } from './config.js'
 import { pool, redis } from './lib/clients.js'
+import { sendTransactionalEmail } from './lib/mailer.js'
+import { canRegisterOrganization } from './lib/registrationGate.js'
 import { parseCapturedSubscriptionPayment } from './billing.js'
 import { plans, type PlanId } from './plans.js'
 import { hashPassword, verifyPassword } from './password.js'
@@ -15,9 +16,14 @@ import { registerCampaignRoutes } from './routes/campaigns.js'
 import { registerStudentRoutes } from './routes/students.js'
 import { registerScheduleRoutes } from './routes/schedule.js'
 import { registerAnalyticsRoutes } from './routes/analytics.js'
+import { registerExportRoutes } from './routes/exports.js'
 import { registerIntegrationRoutes } from './routes/integrations.js'
 import { registerFollowUpRoutes } from './routes/followups.js'
 import { registerSystemRoutes } from './routes/system.js'
+import { registerRecordingRoutes } from './routes/recordings.js'
+import { registerImportRoutes } from './routes/imports.js'
+import { registerReassignmentRoutes } from './routes/reassignments.js'
+import { registerWhatsAppTemplateRoutes } from './routes/whatsappTemplates.js'
 import { startScheduler } from './jobs/scheduler.js'
 
 interface Session {
@@ -46,13 +52,6 @@ declare module 'fastify' {
     rawBody: Buffer | null
   }
 }
-
-const gmailTransport = config.GMAIL_USER && config.GMAIL_APP_PASSWORD
-  ? nodemailer.createTransport({
-    service: 'gmail',
-    auth: { user: config.GMAIL_USER, pass: config.GMAIL_APP_PASSWORD },
-  })
-  : null
 
 const app = Fastify({ logger: true, bodyLimit: 1_048_576 })
 app.decorateRequest('session', null)
@@ -238,19 +237,27 @@ app.get('/healthz', async (_request, reply) => {
 
 app.get('/v1/plans', async (_request, reply) => reply.send({ plans }))
 
+async function organizationRegistrationEnabled(): Promise<boolean> {
+  if (config.ALLOW_ORG_REGISTRATION !== 'bootstrap') {
+    return canRegisterOrganization(config.ALLOW_ORG_REGISTRATION, true)
+  }
+  const existing = await pool.query('SELECT 1 FROM organizations LIMIT 1')
+  return canRegisterOrganization('bootstrap', Boolean(existing.rowCount))
+}
+
+app.get('/v1/auth/registration-status', async (_request, reply) => {
+  return reply.send({ enabled: await organizationRegistrationEnabled() })
+})
+
 async function sendCounselorInvitation(input: {
   email: string
   name: string
   organizationName: string
   token: string
 }): Promise<void> {
-  if (!gmailTransport || !config.GMAIL_USER) {
-    throw new Error('Set GMAIL_USER and GMAIL_APP_PASSWORD to send email.')
-  }
   const invitationUrl = new URL('/', config.APP_ORIGIN)
   invitationUrl.searchParams.set('invite', input.token)
-  await gmailTransport.sendMail({
-    from: { name: config.EMAIL_FROM_NAME, address: config.GMAIL_USER },
+  await sendTransactionalEmail({
     to: input.email,
     subject: `Join ${input.organizationName} on Vilasat`,
     text: `Hello ${input.name},\n\n${input.organizationName} invited you to join its Vilasat counsellor team. Use this link within 48 hours to create your account:\n\n${invitationUrl.toString()}\n\nIf you were not expecting this invitation, you can ignore this email.`,
@@ -258,16 +265,12 @@ async function sendCounselorInvitation(input: {
 }
 
 async function sendEmailCode(email: string, code: string, purpose: 'registration' | 'password_reset'): Promise<void> {
-  if (!gmailTransport || !config.GMAIL_USER) {
-    throw new Error('Set GMAIL_USER and GMAIL_APP_PASSWORD to send email.')
-  }
   const isRegistration = purpose === 'registration'
   const subject = isRegistration ? 'Verify your Vilasat organization email' : 'Reset your Vilasat password'
   const instruction = isRegistration
     ? 'Enter this code to verify your email and finish registering your organization.'
     : 'Enter this code to reset your Vilasat password.'
-  await gmailTransport.sendMail({
-    from: { name: config.EMAIL_FROM_NAME, address: config.GMAIL_USER },
+  await sendTransactionalEmail({
     to: email,
     subject,
     text: `${instruction}\n\nYour verification code is: ${code}\n\nThis code expires in 10 minutes. If you did not request this, you can ignore this email.`,
@@ -277,6 +280,9 @@ async function sendEmailCode(email: string, code: string, purpose: 'registration
 app.post('/v1/auth/register', async (request, reply) => {
   const parsed = registrationSchema.safeParse(request.body)
   if (!parsed.success) return reply.code(400).send({ error: 'Check the organization and account details.', details: parsed.error.flatten() })
+  if (!await organizationRegistrationEnabled()) {
+    return reply.code(403).send({ error: 'Organization registration is closed. Ask your organization owner for an invitation.' })
+  }
   const input = parsed.data
   const normalizedEmail = input.ownerEmail.toLowerCase()
   if (!await checkRateLimit(`register:${request.ip}`, 5, 3600)) {
@@ -364,6 +370,17 @@ app.post('/v1/auth/verify-registration', async (request, reply) => {
     }
     const pending = pendingRegistrationSchema.safeParse(record.pending_registration)
     if (!pending.success) throw new Error('Pending organization registration data is invalid.')
+    if (config.ALLOW_ORG_REGISTRATION !== 'true') {
+      // Serialise verification so two pending sign-ups cannot both bootstrap an organization.
+      await client.query('SELECT pg_advisory_xact_lock(918273647)')
+      const anyOrganization = config.ALLOW_ORG_REGISTRATION === 'false'
+        ? true
+        : Boolean((await client.query('SELECT 1 FROM organizations LIMIT 1')).rowCount)
+      if (!canRegisterOrganization(config.ALLOW_ORG_REGISTRATION, anyOrganization)) {
+        await client.query('ROLLBACK')
+        return reply.code(403).send({ error: 'Organization registration is closed. Ask your organization owner for an invitation.' })
+      }
+    }
     const existing = await client.query('SELECT 1 FROM users WHERE lower(email) = $1', [email])
     if (existing.rowCount) {
       await client.query('ROLLBACK')
@@ -1120,9 +1137,14 @@ await registerCampaignRoutes(app)
 await registerStudentRoutes(app)
 await registerScheduleRoutes(app)
 await registerAnalyticsRoutes(app)
+await registerExportRoutes(app)
 await registerIntegrationRoutes(app)
 await registerFollowUpRoutes(app)
 await registerSystemRoutes(app)
+await registerRecordingRoutes(app)
+await registerImportRoutes(app)
+await registerReassignmentRoutes(app)
+await registerWhatsAppTemplateRoutes(app)
 
 app.setErrorHandler((error, request, reply) => {
   request.log.error({ err: error }, 'API request failed.')

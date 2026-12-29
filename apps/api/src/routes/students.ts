@@ -19,13 +19,28 @@ import { canContact, normalizePhone, summarizeRejection } from '../services/cons
 import { decideRetry, type RetryPolicy } from '../services/retry.js'
 import { tryGetWhatsAppProvider } from '../adapters/index.js'
 import { pickBestCounsellor } from '../services/assignment.js'
+import { assignCounsellor } from '../services/studentAssignment.js'
 import { getOrganizationSettings } from '../services/schedule.js'
+import { upsertCampaignInterestFromOutcome } from '../services/campaignInterest.js'
+import { queueInterestedWhatsApp } from '../services/whatsappAutomation.js'
+import { queueStudentCrmSyncIfConnected } from '../services/crmSync.js'
 
 const STATUSES = ['New', 'Eligible', 'Contacted', 'Interested', 'Callback requested', 'Not interested', 'Opted out', 'Unresolved', 'Admitted'] as const
 const REJECTION_REASONS = [
   'High fees', 'Different college preference', 'Different course preference', 'Already admitted elsewhere',
   'Parent disagreement', 'Location concerns', 'Not eligible', 'Admission timing', 'No longer interested', 'Other',
 ] as const
+
+// The web Students page sends UI labels; map them to stored statuses/filters.
+export function normalizeStudentStatusFilter(raw: string): string {
+  const value = raw.trim()
+  if (!value || value.toLowerCase() === 'all') return 'all'
+  const lower = value.toLowerCase()
+  if (lower === 'follow-up' || lower === 'follow up' || lower === 'followup') return 'Callback requested'
+  if (lower === 'not answered') return '__not_answered__'
+  if (lower === 'not interested') return 'Not interested'
+  return value
+}
 
 const studentInput = z.object({
   fullName: z.string().trim().min(2).max(200),
@@ -108,6 +123,17 @@ async function loadStudent(organizationId: string, studentId: string): Promise<S
     [studentId, organizationId],
   )
   return result.rows[0] ?? null
+}
+
+async function activeCampaignForStudent(organizationId: string, studentId: string): Promise<string | null> {
+  const result = await pool.query<{ id: string }>(
+    `SELECT cs.campaign_id AS id
+       FROM campaign_students cs JOIN campaigns c ON c.id = cs.campaign_id
+      WHERE cs.organization_id = $1 AND cs.student_id = $2 AND c.status = 'active'
+      ORDER BY cs.added_at DESC LIMIT 1`,
+    [organizationId, studentId],
+  )
+  return result.rows[0]?.id ?? null
 }
 
 function mayAccessStudent(session: AuthSession, student: StudentRow): boolean {
@@ -224,53 +250,6 @@ async function addCollegePreference(input: {
   return { preferenceId, campaignIds: campaigns.rows.map((row) => row.id) }
 }
 
-async function assignCounsellor(input: {
-  organizationId: string
-  studentId: string
-  counsellorId: string
-  actorId: string
-  reason?: string
-  type?: 'manual' | 'automatic' | 'reassignment'
-}): Promise<boolean> {
-  const counsellor = await pool.query(
-    `SELECT 1 FROM users WHERE id = $1 AND organization_id = $2 AND active = true
-      AND role IN ('counselor', 'admission_manager', 'admin', 'owner')`,
-    [input.counsellorId, input.organizationId],
-  )
-  if (!counsellor.rowCount) return false
-  const client = await pool.connect()
-  try {
-    await client.query('BEGIN')
-    await client.query(
-      `UPDATE counsellor_assignments SET active = false, unassigned_at = now()
-        WHERE student_id = $1 AND active`,
-      [input.studentId],
-    )
-    await client.query(
-      `INSERT INTO counsellor_assignments (organization_id, student_id, counsellor_id, assigned_by,
-         assignment_type, reason)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
-      [input.organizationId, input.studentId, input.counsellorId, input.actorId, input.type ?? 'manual', input.reason ?? null],
-    )
-    await client.query('UPDATE students SET assigned_counselor_id = $2, updated_at = now() WHERE id = $1', [input.studentId, input.counsellorId])
-    await writeAudit(client, {
-      organizationId: input.organizationId,
-      actorId: input.actorId,
-      action: 'student.assigned',
-      entityType: 'student',
-      entityId: input.studentId,
-      after: { counsellorId: input.counsellorId, type: input.type ?? 'manual', reason: input.reason ?? null },
-    })
-    await client.query('COMMIT')
-    return true
-  } catch (error) {
-    await client.query('ROLLBACK')
-    throw error
-  } finally {
-    client.release()
-  }
-}
-
 export async function registerStudentRoutes(app: FastifyInstance): Promise<void> {
   // Lightweight directory used by assignment forms.
   app.get('/v1/assignable-counsellors', async (request, reply) => {
@@ -299,9 +278,13 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
     const query = request.query as Record<string, unknown>
     const { limit, offset } = parsePagination(query)
     const search = typeof query.q === 'string' ? query.q.trim() : ''
-    const status = typeof query.status === 'string' ? query.status : 'all'
+    const status = normalizeStudentStatusFilter(typeof query.status === 'string' ? query.status : 'all')
     const counsellorFilter = session.role === 'counselor' ? session.userId : (typeof query.counselorId === 'string' ? query.counselorId : null)
     const collegeId = typeof query.collegeId === 'string' ? query.collegeId : null
+    const statusClause = `($3 = 'all'
+      OR ($3 = '__not_answered__' AND s.call_status = 'no_answer'
+          AND s.status NOT IN ('Interested', 'Callback requested', 'Not interested', 'Opted out', 'Admitted'))
+      OR ($3 <> '__not_answered__' AND s.status = $3))`
     const result = await pool.query(
       `SELECT s.id, s.full_name AS "fullName", s.phone, s.email, s.city, s.status,
               s.follow_up_status AS "followUpStatus", s.call_status AS "callStatus",
@@ -314,7 +297,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
          FROM students s LEFT JOIN users u ON u.id = s.assigned_counselor_id
         WHERE s.organization_id = $1 AND s.deleted_at IS NULL
           AND ($2 = '' OR s.full_name ILIKE '%' || $2 || '%' OR s.phone ILIKE '%' || $2 || '%')
-          AND ($3 = 'all' OR s.status = $3)
+          AND ${statusClause}
           AND ($4::uuid IS NULL OR s.assigned_counselor_id = $4::uuid)
           AND ($5::uuid IS NULL OR EXISTS (
                 SELECT 1 FROM student_college_preferences p
@@ -327,11 +310,43 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
       `SELECT count(*)::text AS count FROM students s
         WHERE s.organization_id = $1 AND s.deleted_at IS NULL
           AND ($2 = '' OR s.full_name ILIKE '%' || $2 || '%' OR s.phone ILIKE '%' || $2 || '%')
-          AND ($3 = 'all' OR s.status = $3)
+          AND ${statusClause}
           AND ($4::uuid IS NULL OR s.assigned_counselor_id = $4::uuid)`,
       [organizationId, search, status, counsellorFilter],
     )
-    return reply.send({ students: result.rows, total: Number(total.rows[0].count), limit, offset })
+    const summary = await pool.query<{
+  total: string
+  interested: string
+  followUp: string
+  notAnswered: string
+}>(
+  `SELECT
+     count(*)::text AS total,
+     count(*) FILTER (WHERE status = 'Interested')::text AS interested,
+     count(*) FILTER (WHERE status = 'Callback requested')::text AS "followUp",
+     count(*) FILTER (
+       WHERE call_status = 'no_answer'
+         AND status NOT IN ('Interested', 'Callback requested', 'Not interested', 'Opted out', 'Admitted')
+     )::text AS "notAnswered"
+   FROM students
+   WHERE organization_id = $1
+     AND deleted_at IS NULL
+     AND ($2::uuid IS NULL OR assigned_counselor_id = $2::uuid)`,
+  [organizationId, counsellorFilter],
+)
+
+return reply.send({
+  students: result.rows,
+  total: Number(total.rows[0].count),
+  summary: {
+    total: Number(summary.rows[0].total),
+    interested: Number(summary.rows[0].interested),
+    followUp: Number(summary.rows[0].followUp),
+    notAnswered: Number(summary.rows[0].notAnswered),
+  },
+  limit,
+  offset,
+})
   })
 
   app.post('/v1/students/bulk-assign', async (request, reply) => {
@@ -450,6 +465,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
         after: { fullName: input.fullName, source: input.source ?? 'manual' },
         ip: request.ip,
       })
+      await queueStudentCrmSyncIfConnected(pool, access.organizationId, studentId)
       return reply.code(201).send({ student: (await loadStudent(access.organizationId, studentId)) })
     } catch (error) {
       if ((error as { code?: string }).code === '23505') {
@@ -468,7 +484,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
     if (!access) return
     const { organizationId, student } = access
     const studentId = student.id
-    const [preferences, assignment, interactions, followUps, summaries, messages, campaigns] = await Promise.all([
+    const [preferences, assignment, interactions, followUps, summaries, messages, campaigns, recordings, transcripts] = await Promise.all([
       pool.query(
         `SELECT p.id, p.college_id AS "collegeId", c.name AS "collegeName", c.logo_url AS "collegeLogoUrl",
                 p.course_id AS "courseId", co.name AS "courseName", co.specialization,
@@ -501,21 +517,45 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
       ),
       pool.query(
         `SELECT id, summary, interest_level AS "interestLevel", budget_concern AS "budgetConcern",
-                admission_timeline AS "admissionTimeline", rejection_reason AS "rejectionReason",
-                source, review_status AS "reviewStatus", model, created_at AS "createdAt"
+                admission_timeline AS "admissionTimeline", follow_up_recommendation AS "followUpRecommendation",
+                rejection_reason AS "rejectionReason",
+                source, review_status AS "reviewStatus", review_note AS "reviewNote",
+                edit_count AS "editCount", updated_by AS "updatedBy", updated_at AS "updatedAt",
+                reviewed_at AS "reviewedAt", model, created_at AS "createdAt"
            FROM call_summaries WHERE student_id = $1 ORDER BY created_at DESC LIMIT 10`,
         [studentId],
       ),
       pool.query(
-        `SELECT id, status, provider, to_phone AS "toPhone", error, sent_at AS "sentAt", created_at AS "createdAt"
+        `SELECT id, campaign_id AS "campaignId", status, provider, to_phone AS "toPhone", error,
+                sent_at AS "sentAt", created_at AS "createdAt"
            FROM whatsapp_messages WHERE student_id = $1 ORDER BY created_at DESC LIMIT 10`,
         [studentId],
       ),
       pool.query(
-        `SELECT c.id, c.name, c.status, c.college_id AS "collegeId"
+        `SELECT c.id, c.name, c.status, c.college_id AS "collegeId",
+                cs.interest_status AS "interestStatus", cs.interest_level AS "interestLevel",
+                cs.interest_notes AS "interestNotes", cs.interest_updated_at AS "interestUpdatedAt"
            FROM campaign_students cs JOIN campaigns c ON c.id = cs.campaign_id
           WHERE cs.student_id = $1 ORDER BY cs.added_at DESC`,
         [studentId],
+      ),
+      pool.query(
+        `SELECT r.id, r.call_attempt_id AS "callAttemptId", r.provider, r.storage_provider AS "storageProvider",
+                r.url, r.mime_type AS "mimeType", r.size_bytes AS "sizeBytes",
+                r.duration_seconds AS "durationSeconds", r.status, r.source,
+                r.transcript_id AS "transcriptId", r.created_at AS "createdAt"
+           FROM call_recordings r
+          WHERE r.student_id = $1 AND r.organization_id = $2
+          ORDER BY r.created_at DESC LIMIT 20`,
+        [studentId, organizationId],
+      ),
+      pool.query(
+        `SELECT t.id, t.call_attempt_id AS "callAttemptId", t.recording_id AS "recordingId",
+                t.language, t.provider, t.status, t.transcript, t.error, t.created_at AS "createdAt"
+           FROM call_transcripts t
+          WHERE t.student_id = $1 AND t.organization_id = $2
+          ORDER BY t.created_at DESC LIMIT 20`,
+        [studentId, organizationId],
       ),
     ])
     return reply.send({
@@ -527,6 +567,8 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
       summaries: summaries.rows,
       messages: messages.rows,
       campaigns: campaigns.rows,
+      recordings: recordings.rows,
+      transcripts: transcripts.rows,
       organizationId,
     })
   })
@@ -621,6 +663,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
       after: merged,
       ip: request.ip,
     })
+    await queueStudentCrmSyncIfConnected(pool, organizationId, student.id)
     return reply.send({ student: await loadStudent(organizationId, student.id) })
   })
 
@@ -629,7 +672,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
     if (!access) return
     const studentId = parseId((request.params as { studentId?: unknown }).studentId)
     if (!studentId) return reply.code(400).send({ error: 'Invalid student id.' })
-    const result = await pool.query(
+       const result = await pool.query(
       `UPDATE students SET deleted_at = now(), updated_at = now()
         WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL RETURNING id`,
       [studentId, access.organizationId],
@@ -784,46 +827,52 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
     const nextAttempts = access.student.call_attempt_count + 1
     const retry = answered ? null : decideRetry(nextAttempts, now, retryPolicy)
     const transcript = input.transcript?.trim() || null
+    const normalizedLower = normalizedOutcome.toLowerCase()
+    const negativeOutcome = normalizedLower.includes('not interested') || normalizedLower.includes('not_interested')
     const rejection = !answered
       ? null
       : input.rejectionReason
         ? { reason: input.rejectionReason, summary: input.notes ?? input.rejectionReason }
-        : transcript
+        : negativeOutcome && transcript
           ? summarizeRejection(transcript)
           : null
 
+    const linkedCampaignId = input.campaignId
+      ?? await activeCampaignForStudent(access.organizationId, access.student.id)
     const client = await pool.connect()
     let summaryId: string | null = null
     let transcriptId: string | null = null
     let followUpId: string | null = null
+    let callAttemptId: string | null = null
+    let nextStatus = access.student.status
+    let followUpStatus = access.student.follow_up_status
+    let callStatus: 'answered' | 'no_answer' | 'unresolved' = answered ? 'answered' : 'no_answer'
     try {
       await client.query('BEGIN')
-      await client.query(
+      const attempt = await client.query<{ id: string }>(
         `INSERT INTO voice_call_attempts (organization_id, lead_id, provider_attempt_id, campaign_id,
            outcome, duration_seconds, language, started_at, ended_at, student_id, counsellor_id,
            campaign_uuid, provider)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [
           access.organizationId, access.student.id, `manual-${randomUUID()}`,
-          input.campaignId ?? 'manual', normalizedOutcome, input.durationSeconds ?? null,
+          linkedCampaignId ?? 'manual', normalizedOutcome, input.durationSeconds ?? null,
           input.language ?? null,
           new Date(now.getTime() - (input.durationSeconds ?? 0) * 1000), now,
-          access.student.id, access.session.userId, input.campaignId ?? null, 'manual',
+          access.student.id, access.session.userId, linkedCampaignId ?? null, 'manual',
         ],
       )
+      callAttemptId = attempt.rows[0].id
       await client.query(
         `INSERT INTO lead_interactions (organization_id, student_id, counsellor_id, kind, direction,
-           outcome, notes, duration_seconds, occurred_at)
-         VALUES ($1,$2,$3,'call','outbound',$4,$5,$6,$7)`,
+           outcome, notes, duration_seconds, occurred_at, campaign_id)
+         VALUES ($1,$2,$3,'call','outbound',$4,$5,$6,$7,$8)`,
         [
           access.organizationId, access.student.id, access.session.userId, normalizedOutcome,
-          input.notes ?? null, input.durationSeconds ?? null, now,
+          input.notes ?? null, input.durationSeconds ?? null, now, linkedCampaignId ?? null,
         ],
       )
 
-      let nextStatus = access.student.status
-      let followUpStatus = access.student.follow_up_status
-      let callStatus = answered ? 'answered' : 'no_answer'
       let nextRetryAt: Date | null = null
       if (answered) {
         const lower = normalizedOutcome.toLowerCase()
@@ -845,7 +894,7 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
              VALUES ($1,$2,$3,$4,'call',$5,$6,$7,$3) RETURNING id`,
             [
               access.organizationId, access.student.id, access.session.userId,
-              input.campaignId ?? null, Number(sequence.rows[0].next), dueAt,
+              input.campaignId ?? linkedCampaignId ?? null, Number(sequence.rows[0].next), dueAt,
               'Scheduled from call outcome', 
             ],
           )
@@ -882,18 +931,19 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
 
       if (transcript) {
         const transcriptRow = await client.query<{ id: string }>(
-          `INSERT INTO call_transcripts (organization_id, student_id, language, provider, status, transcript)
-           VALUES ($1,$2,$3,'manual','ready',$4) RETURNING id`,
-          [access.organizationId, access.student.id, input.language ?? null, transcript],
+          `INSERT INTO call_transcripts (organization_id, student_id, call_attempt_id, call_attempt_id_ref,
+             language, provider, status, transcript)
+           VALUES ($1,$2,$3,$3,$4,'manual','ready',$5) RETURNING id`,
+          [access.organizationId, access.student.id, callAttemptId, input.language ?? null, transcript],
         )
         transcriptId = transcriptRow.rows[0].id
         if (rejection || input.notes) {
           const summaryRow = await client.query<{ id: string }>(
-            `INSERT INTO call_summaries (organization_id, student_id, transcript_id, summary, interest_level,
-               rejection_reason, source, review_status, model)
-             VALUES ($1,$2,$3,$4,$5,$6,'ai','draft','deterministic-v1') RETURNING id`,
+            `INSERT INTO call_summaries (organization_id, student_id, transcript_id, call_attempt_id, summary,
+               interest_level, rejection_reason, source, review_status, model)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,'ai','draft','deterministic-v1') RETURNING id`,
             [
-              access.organizationId, access.student.id, transcriptId,
+              access.organizationId, access.student.id, transcriptId, callAttemptId,
               rejection?.summary ?? input.notes ?? transcript.slice(0, 500),
               nextStatus === 'Interested' ? 'high' : nextStatus === 'Not interested' ? 'low' : 'medium',
               rejection?.reason ?? null,
@@ -930,16 +980,47 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
       action: 'student.call_outcome',
       entityType: 'student',
       entityId: access.student.id,
-      after: { outcome: normalizedOutcome, retry, rejectionReason: rejection?.reason ?? null },
+      after: {
+        outcome: normalizedOutcome,
+        retry,
+        rejectionReason: rejection?.reason ?? null,
+        campaignId: linkedCampaignId,
+      },
       ip: request.ip,
     })
+
+    const campaignInterest = linkedCampaignId
+      ? await upsertCampaignInterestFromOutcome(pool, {
+        organizationId: access.organizationId,
+        campaignId: linkedCampaignId,
+        studentId: access.student.id,
+        outcome: normalizedOutcome,
+        notes: input.notes ?? rejection?.reason ?? null,
+        actorId: access.session.userId,
+        occurredAt: now,
+      })
+      : null
+    const whatsapp = nextStatus === 'Interested'
+      ? await queueInterestedWhatsApp(pool, {
+        organizationId: access.organizationId,
+        studentId: access.student.id,
+        campaignId: linkedCampaignId,
+        actorId: access.session.userId,
+      })
+      : null
+    await queueStudentCrmSyncIfConnected(pool, access.organizationId, access.student.id)
+
     return reply.code(201).send({
       student: await loadStudent(access.organizationId, access.student.id),
       retry,
       followUpId,
       summaryId,
       transcriptId,
+      callAttemptId,
       rejection,
+      campaignId: linkedCampaignId,
+      campaignInterest,
+      whatsapp,
     })
   })
 
@@ -985,15 +1066,28 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
        WHERE id = $1`,
       [access.student.id, reason, summary],
     )
+    const campaigns = await pool.query<{ campaign_id: string }>(
+      `SELECT campaign_id FROM campaign_students WHERE organization_id = $1 AND student_id = $2`,
+      [access.organizationId, access.student.id],
+    )
     await pool.query(
-      `INSERT INTO lead_interactions (organization_id, student_id, counsellor_id, kind, outcome, notes)
-       VALUES ($1,$2,$3,'call','Not interested',$4)`,
+      `UPDATE campaign_students SET interest_status = 'not_interested', interest_level = 'low',
+         interest_notes = COALESCE($4, interest_notes), interest_updated_at = now(),
+         interest_updated_by = $3
+       WHERE organization_id = $1 AND student_id = $2`,
       [access.organizationId, access.student.id, access.session.userId, summary],
     )
+    await pool.query(
+      `INSERT INTO lead_interactions (organization_id, student_id, counsellor_id, kind, outcome, notes, campaign_id)
+       VALUES ($1,$2,$3,'call','Not interested',$4,$5)`,
+      [access.organizationId, access.student.id, access.session.userId, summary, campaigns.rows[0]?.campaign_id ?? null],
+    )
+    await queueStudentCrmSyncIfConnected(pool, access.organizationId, access.student.id)
     return reply.send({
       student: await loadStudent(access.organizationId, access.student.id),
       summarySource: ai ? 'ai' : 'manual',
       reason,
+      campaignsUpdated: campaigns.rowCount ?? 0,
     })
   })
 
@@ -1002,9 +1096,11 @@ export async function registerStudentRoutes(app: FastifyInstance): Promise<void>
     if (!access) return
     const result = await pool.query(
       `SELECT id, summary, interest_level AS "interestLevel", budget_concern AS "budgetConcern",
-              admission_timeline AS "admissionTimeline", rejection_reason AS "rejectionReason",
-              source, review_status AS "reviewStatus", model, reviewed_at AS "reviewedAt",
-              created_at AS "createdAt"
+              admission_timeline AS "admissionTimeline", follow_up_recommendation AS "followUpRecommendation",
+              rejection_reason AS "rejectionReason",
+              source, review_status AS "reviewStatus", review_note AS "reviewNote",
+              edit_count AS "editCount", updated_by AS "updatedBy", updated_at AS "updatedAt",
+              reviewed_by AS "reviewedBy", reviewed_at AS "reviewedAt", model, created_at AS "createdAt"
          FROM call_summaries WHERE student_id = $1 ORDER BY created_at DESC`,
       [access.student.id],
     )

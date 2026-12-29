@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import {
-  Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, CalendarPlus, CheckCircle2, Clock3, CreditCard,
+  Activity, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, CalendarPlus, Clock3,
   Building2, Download, Eye, EyeOff, FileText, GraduationCap, Handshake, LayoutDashboard, LockKeyhole, LogOut, Megaphone,
   MessageSquareText, Phone, PhoneCall, Plus, RefreshCw, Search, Settings2, ShieldAlert, ShieldCheck,
   Sparkles, Upload, UserRoundPlus, UsersRound, Volume2, X, type LucideIcon,
@@ -9,6 +9,7 @@ import { API_MODE, IS_MOCK_QUERY, apiRequest } from './apiClient'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { initialCampaigns, normalizeCampaign, type Campaign } from './pages/campaignsModel'
 import { Loading } from './pages/common'
+import { NotificationsBell } from './pages/featureCompletion/NotificationsBell'
 
 // Page modules are loaded on demand so the initial sign-in bundle stays small.
 const CampaignsPage = lazy(() => import('./pages/CampaignsPage').then((module) => ({ default: module.CampaignsPage })))
@@ -27,25 +28,10 @@ const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage').then((mod
 // Shared domain types for workspace data, account roles, and page navigation.
 type LeadStatus = 'New' | 'Eligible' | 'Contacted' | 'Interested' | 'Callback requested' | 'Not interested' | 'Opted out'
 type Outcome = 'Callback requested' | 'Interested' | 'Needs information' | 'Not interested' | 'No conversation' | 'Opted out' | 'Transferred'
-type PageKey = 'overview' | 'leads' | 'students' | 'colleges' | 'campaigns' | 'calls' | 'appointments' | 'knowledge' | 'compliance' | 'analytics' | 'performance' | 'schedule' | 'integrations' | 'platform-analytics' | 'payments' | 'revenue' | 'settings' | 'operations' | 'organizations' | 'team' | 'plans'
-type UserRole = 'Super Admin' | 'Admin' | 'Counselor'
+type PageKey = 'overview' | 'leads' | 'students' | 'colleges' | 'campaigns' | 'calls' | 'appointments' | 'knowledge' | 'compliance' | 'analytics' | 'performance' | 'schedule' | 'integrations' | 'settings' | 'team'
+type UserRole = 'Admin' | 'Counselor'
 type OrganizationKind = 'College' | 'Consultancy' | 'School'
-type SubscriptionPlanId = 'pilot' | 'standard' | 'professional' | 'enterprise'
 type OrganizationStatus = 'Approved' | 'Suspended'
-
-// Shared plan options and the scripts used by simulated calls.
-const subscriptionPlans: {
-  id: SubscriptionPlanId
-  name: string
-  includedMinutes: number | null
-  monthlyPrice: string
-  extraUsageRate: number | null
-}[] = [
-  { id: 'pilot', name: 'Pilot', includedMinutes: 500, monthlyPrice: '₹4,999', extraUsageRate: 4 },
-  { id: 'standard', name: 'Standard', includedMinutes: 1500, monthlyPrice: '₹9,999', extraUsageRate: 3.5 },
-  { id: 'professional', name: 'Professional', includedMinutes: 4000, monthlyPrice: '₹19,999', extraUsageRate: 3 },
-  { id: 'enterprise', name: 'Enterprise', includedMinutes: null, monthlyPrice: 'Custom', extraUsageRate: null },
-]
 
 const callLanguages = [
   { name: 'English', locale: 'en-IN' },
@@ -111,7 +97,6 @@ interface Organization {
   id: string
   name: string
   kind: OrganizationKind
-  subscriptionPlan?: SubscriptionPlanId
   city: string
   ownerName: string
   ownerEmail: string
@@ -138,6 +123,7 @@ interface TeamInvitation {
 
 interface DemoSession {
   role: UserRole
+  apiRole?: ApiSession['role']
   organizationId: string
   name: string
   email: string
@@ -156,38 +142,9 @@ interface ApiOrganization {
   kind: OrganizationKind
   city: string
   status: 'active' | 'suspended'
-  subscriptionPlan: SubscriptionPlanId | null
   createdAt: string
   ownerName: string
   ownerEmail: string
-}
-
-interface ApiUsage {
-  period: string
-  subscriptionStatus: string | null
-  minutesUsed: number
-  overageMinutes: number
-  estimatedOveragePaise: number | null
-}
-
-interface PlatformAnalytics {
-  organizations: number
-  activeOrganizations: number
-  activeSubscriptions: number
-  callAttempts: number
-  paymentCount: number
-  collectedRevenuePaise: number
-  collectedRevenueThisMonthPaise: number
-  monthlyRevenue: { month: string; amountPaise: number }[]
-}
-
-interface PlatformPayment {
-  paymentId: string
-  organizationName: string
-  planId: SubscriptionPlanId
-  amountPaise: number
-  currency: string
-  capturedAt: string
 }
 
 interface OrganizationRegistration {
@@ -286,21 +243,15 @@ function mapApiOrganization(organization: ApiOrganization): Organization {
     ownerName: organization.ownerName,
     ownerEmail: organization.ownerEmail,
     status: organization.status === 'suspended' ? 'Suspended' : 'Approved',
-    subscriptionPlan: organization.subscriptionPlan ?? undefined,
     created: organization.createdAt.slice(0, 10),
   }
 }
 
 function mapApiSession(session: ApiSession): DemoSession {
-  const role: UserRole = session.role === 'platform_admin'
-    ? 'Super Admin'
-    : session.role === 'counselor'
-      ? 'Counselor'
-      : session.role === 'admission_manager'
-        ? 'Admin'
-        : 'Admin'
+  const role: UserRole = session.role === 'counselor' ? 'Counselor' : 'Admin'
   return {
     role,
+    apiRole: session.role,
     organizationId: session.organizationId ?? DEMO_ORGANIZATION_ID,
     name: session.name,
     email: session.email,
@@ -392,19 +343,13 @@ const navigation: { key: PageKey; label: string; icon: LucideIcon; group: string
   { key: 'schedule', label: 'Working hours', icon: Clock3, group: 'Manage' },
   { key: 'integrations', label: 'Integrations', icon: ShieldCheck, group: 'Manage' },
   { key: 'settings', label: 'Settings', icon: Settings2, group: 'Manage' },
-  { key: 'plans', label: 'Plans & usage', icon: CreditCard, group: 'Manage' },
-  { key: 'operations', label: 'Operations', icon: ShieldAlert, group: 'Manage' },
-  { key: 'organizations', label: 'Organizations', icon: Building2, group: 'Platform' },
-  { key: 'platform-analytics', label: 'Analytics', icon: Activity, group: 'Platform' },
-  { key: 'payments', label: 'Payments', icon: CreditCard, group: 'Platform' },
-  { key: 'revenue', label: 'Revenue', icon: ArrowUpRight, group: 'Platform' },
   { key: 'team', label: 'Team', icon: UsersRound, group: 'Manage' },
 ]
 
 const counselorNavigation = navigation.filter(({ key }) =>
   ['overview', 'leads', 'students', 'performance', 'calls', 'appointments', 'knowledge'].includes(key),
 )
-const adminNavigation = navigation.filter(({ key }) => !['operations', 'organizations', 'payments', 'revenue'].includes(key))
+const adminNavigation = navigation
 const organizationWorkspace = (): WorkspaceData => ({
   leads: [],
   calls: [],
@@ -414,22 +359,16 @@ const organizationWorkspace = (): WorkspaceData => ({
   compliance: initialCompliance,
 })
 
-async function loadApiOrganizationData(organizationId: string): Promise<{ workspace: WorkspaceData; usage: ApiUsage }> {
-  const [workspaceResult, usage] = await Promise.all([
-    apiRequest<{ workspace: Partial<WorkspaceData> }>(`/v1/workspaces/${encodeURIComponent(organizationId)}`),
-    apiRequest<ApiUsage>(`/v1/billing/usage`),
-  ])
+async function loadApiOrganizationData(organizationId: string): Promise<WorkspaceData> {
+  const workspaceResult = await apiRequest<{ workspace: Partial<WorkspaceData> }>(`/v1/workspaces/${encodeURIComponent(organizationId)}`)
   const data = workspaceResult.workspace
   return {
-    workspace: {
-      leads: Array.isArray(data.leads) ? data.leads : [],
-      calls: Array.isArray(data.calls) ? data.calls : [],
-      appointments: Array.isArray(data.appointments) ? data.appointments : [],
-      campaigns: Array.isArray(data.campaigns) ? data.campaigns.map(normalizeCampaign) : [],
-      knowledge: Array.isArray(data.knowledge) ? data.knowledge : [],
-      compliance: data.compliance ?? initialCompliance,
-    },
-    usage,
+    leads: Array.isArray(data.leads) ? data.leads : [],
+    calls: Array.isArray(data.calls) ? data.calls : [],
+    appointments: Array.isArray(data.appointments) ? data.appointments : [],
+    campaigns: Array.isArray(data.campaigns) ? data.campaigns.map(normalizeCampaign) : [],
+    knowledge: Array.isArray(data.knowledge) ? data.knowledge : [],
+    compliance: data.compliance ?? initialCompliance,
   }
 }
 
@@ -528,13 +467,12 @@ function readSession(): DemoSession | null {
   try {
     const saved = localStorage.getItem(SESSION_KEY)
     if (!saved) return null
-    if (saved === 'Super Admin') return { role: 'Super Admin', organizationId: DEMO_ORGANIZATION_ID, name: 'Platform team', email: 'superadmin@vilasat.ai' }
     if (saved === 'Admin') return { role: 'Admin', organizationId: DEMO_ORGANIZATION_ID, name: 'Ananya Sharma', email: 'admin@vilasat.ai' }
     if (saved === 'Counselor') return { role: 'Counselor', organizationId: DEMO_ORGANIZATION_ID, name: 'Priya Nair', email: 'counselor@vilasat.ai' }
     const value: unknown = JSON.parse(saved)
     if (value && typeof value === 'object') {
       const session = value as DemoSession
-      if (['Super Admin', 'Admin', 'Counselor'].includes(session.role)
+      if (['Admin', 'Counselor'].includes(session.role)
         && typeof session.organizationId === 'string'
         && typeof session.name === 'string'
         && typeof session.email === 'string') return session
@@ -941,13 +879,14 @@ function CallSimulator({ lead, campaign, organizationName, onClose, onComplete }
 }
 
 // Sign-in, organization registration, invitation acceptance, and password recovery.
-function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordReset, onResetPassword, onAcceptInvitation }: {
+function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordReset, onResetPassword, onAcceptInvitation, registrationEnabled }: {
   onLogin: (email: string, password: string) => Promise<string | undefined>
   onRegister: (registration: OrganizationRegistration) => Promise<string>
   onVerifyRegistration: (email: string, code: string) => Promise<void>
   onRequestPasswordReset: (email: string) => Promise<string>
   onResetPassword: (email: string, code: string, password: string) => Promise<string>
   onAcceptInvitation: (token: string, password: string) => Promise<void>
+  registrationEnabled: boolean
 }) {
   const [email, setEmail] = useState(API_MODE ? '' : 'admin@vilasat.ai')
   const [password, setPassword] = useState(API_MODE ? '' : 'demo-access')
@@ -1133,12 +1072,11 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
           {!API_MODE && <div className="demo-accounts">
             <span>Demo accounts</span>
             <div className="demo-account-grid">
-              <button type="button" className="demo-account" onClick={async () => { setEmail('superadmin@vilasat.ai'); setPassword('demo-access'); setError(await onLogin('superadmin@vilasat.ai', 'demo-access') ?? '') }}><strong>Super Admin</strong><small>Platform operations</small></button>
               <button type="button" className="demo-account" onClick={async () => { setEmail('admin@vilasat.ai'); setPassword('demo-access'); setError(await onLogin('admin@vilasat.ai', 'demo-access') ?? '') }}><strong>Admin</strong><small>Ananya · owner</small></button>
               <button type="button" className="demo-account" onClick={async () => { setEmail('counselor@vilasat.ai'); setPassword('demo-access'); setError(await onLogin('counselor@vilasat.ai', 'demo-access') ?? '') }}><strong>Counsellor</strong><small>Priya · callbacks</small></button>
             </div>
           </div>}
-          <button type="button" className="button button-secondary register-button" onClick={() => { setRegistering(true); setError('') }}><Building2 size={15} />Register your organization</button>
+          {registrationEnabled && <button type="button" className="button button-secondary register-button" onClick={() => { setRegistering(true); setError('') }}><Building2 size={15} />Register your organization</button>}
           <div className="privacy-note"><LockKeyhole size={12} style={{ verticalAlign: '-2px', marginRight: 5 }} />{API_MODE ? 'Your account is authenticated by the organization API.' : 'Local demo only: accounts and organization data are stored in this browser, not authenticated or shared through a server.'}</div>
           </form>}
         </div>
@@ -1147,7 +1085,7 @@ function Login({ onLogin, onRegister, onVerifyRegistration, onRequestPasswordRes
   )
 }
 
-// Shared page header and platform organization-management screens.
+// Shared page header for application screens.
 function PageIntro({ eyebrow, title, description, actions }: {
   eyebrow?: string
   title: string
@@ -1162,117 +1100,7 @@ function PageIntro({ eyebrow, title, description, actions }: {
   )
 }
 
-function OrganizationsPage({ organizations, team, workspaces, onStatusChange }: {
-  organizations: Organization[]
-  team: TeamMember[]
-  workspaces: Record<string, WorkspaceData>
-  onStatusChange: (id: string, status: OrganizationStatus) => void
-}) {
-  const approved = organizations.filter((organization) => organization.status === 'Approved').length
-  const suspended = organizations.filter((organization) => organization.status === 'Suspended').length
-  return (
-    <>
-      <PageIntro eyebrow="Platform administration" title="Organizations" description="View college, consultancy, and school workspaces and manage their access." />
-      <div className="demo-banner"><ShieldAlert size={16} /><span><strong>Local demo administration.</strong> Organization registration creates access in this browser only. It does not verify an institution, create hosted accounts, or send an email.</span></div>
-      <div className="grid kpi-grid">
-        <Kpi label="All organizations" value={organizations.length} sub="Registered in this browser" color="#138475" soft="#e3f2ea" icon={Building2} />
-        <Kpi label="Active organizations" value={approved} sub="Ready to use the workspace" color="#5881b2" soft="#e8effa" icon={CheckCircle2} />
-        <Kpi label="Suspended" value={suspended} sub="Access currently disabled" color="#d58b39" soft="#fbf0d9" icon={ShieldAlert} />
-        <Kpi label="Counsellor accounts" value={team.length} sub="Across registered organizations" color="#7654a8" soft="#f0eafa" icon={UsersRound} />
-      </div>
-      <div className="table-panel"><div className="table-wrap">
-        <table><thead><tr><th>Organization</th><th>Type</th><th>Subscription</th><th>Owner / email</th><th>City</th><th>Leads</th><th>Team</th><th>Registered</th><th>Status / action</th></tr></thead>
-          <tbody>{organizations.map((organization) => {
-            const workspace = workspaces[organization.id] ?? organizationWorkspace()
-            const members = team.filter((member) => member.organizationId === organization.id)
-            return <tr key={organization.id}>
-              <td><strong>{organization.name}</strong></td><td>{organization.kind}</td>
-              <td>{organization.subscriptionPlan
-                ? <>{subscriptionPlans.find((plan) => plan.id === organization.subscriptionPlan)?.name ?? 'Unknown'}<br /><span className="muted">{subscriptionPlans.find((plan) => plan.id === organization.subscriptionPlan)?.monthlyPrice ?? ''}/month</span></>
-                : <span className="muted">Not subscribed</span>}</td>
-              <td>{organization.ownerName}<br /><span className="muted">{organization.ownerEmail}</span></td>
-              <td>{organization.city}</td><td>{workspace.leads.length}</td><td>{members.length}</td><td>{organization.created}</td>
-              <td><div className="organization-actions"><Badge>{organization.status}</Badge>
-                {organization.status === 'Approved' && <button type="button" className="button button-danger button-small" onClick={() => onStatusChange(organization.id, 'Suspended')}>Suspend</button>}
-                {organization.status === 'Suspended' && <button type="button" className="button button-secondary button-small" onClick={() => onStatusChange(organization.id, 'Approved')}>Reactivate</button>}
-              </div></td>
-            </tr>
-          })}</tbody>
-        </table>
-      </div>
-        {!organizations.length && <EmptyState title="No organizations registered" detail="Registered workspaces will appear here." />}
-      </div>
-    </>
-  )
-}
-
-// Subscription usage and organization team-management screens.
-function PlansUsagePage({ organization, calls, onSelectPlan, onTestCall, apiMode, apiUsage }: {
-  organization: Organization
-  calls: CallRecord[]
-  onSelectPlan: (planId: SubscriptionPlanId) => void | Promise<void>
-  onTestCall: () => void
-  apiMode: boolean
-  apiUsage: ApiUsage | null
-}) {
-  const activePlan = subscriptionPlans.find((plan) => plan.id === organization.subscriptionPlan)
-  const now = new Date()
-  const periodLabel = apiUsage?.period ?? now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })
-  const usedSeconds = calls
-    .filter((call) => {
-      const callDate = new Date(call.created)
-      return callDate.getFullYear() === now.getFullYear() && callDate.getMonth() === now.getMonth()
-    })
-    .reduce((total, call) => {
-      const [minutes, seconds] = call.duration.split(':').map(Number)
-      return total + minutes * 60 + (seconds || 0)
-    }, 0)
-  const usedMinutes = apiUsage?.minutesUsed ?? Math.ceil(usedSeconds / 60)
-  const overageMinutes = apiUsage?.overageMinutes ?? (activePlan?.includedMinutes === null || activePlan?.includedMinutes === undefined
-    ? 0
-    : Math.max(0, usedMinutes - activePlan.includedMinutes))
-  const estimatedOverage = apiUsage
-    ? apiUsage.estimatedOveragePaise === null ? null : apiUsage.estimatedOveragePaise / 100
-    : activePlan?.extraUsageRate === null || activePlan?.extraUsageRate === undefined
-    ? null
-    : overageMinutes * activePlan.extraUsageRate
-
-  return (
-    <>
-      <PageIntro eyebrow="Calling services" title="Plans & usage" description="Review monthly calling allowances and choose a plan when you are ready to use calling services." />
-      <div className="demo-banner"><CreditCard size={16} /><span><strong>{apiMode ? 'Razorpay subscription billing.' : 'Demo billing only.'}</strong> {apiMode ? 'Subscription status updates after the verified payment-provider webhook. Call usage and overage are estimates until real telephony usage is connected.' : 'Plan choice and minute totals are stored in this browser. Payments, subscriptions, provider call metering, and overage billing are not connected.'}</span></div>
-      <section className="panel plan-usage-panel">
-        <div className="panel-heading"><div><h2>{activePlan ? `${activePlan.name} plan` : 'No calling plan selected'}</h2><p>{periodLabel} · {activePlan ? activePlan.monthlyPrice + (activePlan.includedMinutes === null ? '' : ' / month') : 'Choose a plan to enable calling'}</p></div><Badge>{activePlan ? apiUsage?.subscriptionStatus ?? (apiMode ? 'Active' : 'Selected for demo') : 'Not subscribed'}</Badge></div>
-        <div className="plan-usage-stats">
-          <div><span>Minutes used</span><strong>{usedMinutes}</strong></div>
-          <div><span>Included minutes</span><strong>{activePlan?.includedMinutes?.toLocaleString('en-IN') ?? (activePlan ? 'Custom' : '—')}</strong></div>
-          <div><span>Minutes over allowance</span><strong>{!activePlan ? '—' : activePlan.includedMinutes === null ? 'Custom' : overageMinutes}</strong></div>
-          <div><span>Estimated extra usage</span><strong>{estimatedOverage === null ? (activePlan ? 'Negotiated' : '—') : `₹${estimatedOverage.toFixed(2)}`}</strong></div>
-        </div>
-        {activePlan?.includedMinutes !== null && activePlan?.includedMinutes !== undefined && <div className="usage-meter" aria-label={`${Math.min(100, Math.round(usedMinutes / activePlan.includedMinutes * 100))}% of included minutes used`}><span style={{ width: `${Math.min(100, usedMinutes / activePlan.includedMinutes * 100)}%` }} /></div>}
-        <p className="field-hint">{apiMode ? 'Usage is based on persisted call records. Live telephony metering and collection of overage charges are not yet connected.' : 'Usage is calculated from this browser’s saved demo call records. It is not a bill or a live provider usage meter.'}</p>
-        {activePlan && !apiMode && <button className="button button-primary" type="button" onClick={onTestCall}><PhoneCall size={15} />Test a call</button>}
-      </section>
-      <div className="plan-card-grid">
-        {subscriptionPlans.map((plan) => {
-          const isCurrent = organization.subscriptionPlan === plan.id
-          const allowance = plan.includedMinutes === null ? 'Custom volume' : `${plan.includedMinutes.toLocaleString('en-IN')} minutes`
-          const overageRate = plan.extraUsageRate === null ? 'Negotiated rate' : `₹${plan.extraUsageRate.toFixed(plan.extraUsageRate % 1 ? 2 : 0)}/min`
-          return (
-            <section className={`panel plan-card${isCurrent ? ' current' : ''}`} key={plan.id}>
-              {isCurrent && <Badge>Current plan</Badge>}
-              <h2>{plan.name}</h2>
-              <div className="plan-price">{plan.monthlyPrice}<small>{plan.monthlyPrice === 'Custom' ? '' : ' / month'}</small></div>
-              <dl className="plan-details"><dt>Included calls</dt><dd>{allowance}</dd><dt>Additional usage</dt><dd>{overageRate}</dd></dl>
-              <button type="button" className={`button ${isCurrent ? 'button-secondary' : 'button-primary'}`} disabled={isCurrent} onClick={() => void onSelectPlan(plan.id)}>{isCurrent ? 'Selected' : plan.id === 'enterprise' ? 'Contact sales' : apiMode ? 'Subscribe' : 'Select for demo'}</button>
-            </section>
-          )
-        })}
-      </div>
-    </>
-  )
-}
-
+// Organization team-management screen.
 function TeamPage({ members, invitations, workspace, onAdd, onToggle, apiMode }: {
   members: TeamMember[]
   invitations: TeamInvitation[]
@@ -1376,19 +1204,10 @@ function App() {
     }
     return null
   })
-  const [apiUsage, setApiUsage] = useState<ApiUsage | null>(null)
-  const [platformAnalytics, setPlatformAnalytics] = useState<PlatformAnalytics | null>(null)
-  const [platformPayments, setPlatformPayments] = useState<PlatformPayment[]>([])
-  const [platformLoading, setPlatformLoading] = useState(false)
-  const [platformError, setPlatformError] = useState('')
   const [apiReady, setApiReady] = useState(!API_MODE)
-  const [selectedOrganizationId, setSelectedOrganizationId] = useState(
-    () => readOrganizations().find((organization) => organization.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID,
-  )
+  const [registrationEnabled, setRegistrationEnabled] = useState(!API_MODE)
   const user = session?.role ?? null
-  const activeOrganizationId = user === 'Super Admin'
-    ? selectedOrganizationId
-    : session?.organizationId ?? DEMO_ORGANIZATION_ID
+  const activeOrganizationId = session?.organizationId ?? DEMO_ORGANIZATION_ID
   const activeOrganization = organizations.find((organization) => organization.id === activeOrganizationId) ?? initialOrganizations[0]
   const workspace = workspaces[activeOrganizationId] ?? organizationWorkspace()
   const setWorkspace = (update: WorkspaceData | ((previous: WorkspaceData) => WorkspaceData)) => {
@@ -1414,31 +1233,18 @@ function App() {
   const [appointmentFilter, setAppointmentFilter] = useState('All')
   const fileInput = useRef<HTMLInputElement>(null)
 
-  // Load platform metrics, persist demo data, restore sessions, and sync navigation.
+  // Single-organization deployments only show public registration while it is
+  // open (bootstrap before the first organization exists).
   useEffect(() => {
-    if (!API_MODE || user !== 'Super Admin' || !['platform-analytics', 'payments', 'revenue'].includes(page)) return
-    let cancelled = false
-    const load = async () => {
-      setPlatformLoading(true)
-      setPlatformError('')
-      try {
-        if (page === 'payments') {
-          const result = await apiRequest<{ payments: PlatformPayment[] }>('/v1/platform/payments')
-          if (!cancelled) setPlatformPayments(result.payments)
-        } else {
-          const result = await apiRequest<PlatformAnalytics>('/v1/platform/analytics')
-          if (!cancelled) setPlatformAnalytics(result)
-        }
-      } catch (error) {
-        if (!cancelled) setPlatformError(error instanceof Error ? error.message : 'Platform information could not be loaded.')
-      } finally {
-        if (!cancelled) setPlatformLoading(false)
-      }
-    }
-    void load()
-    return () => { cancelled = true }
-  }, [page, user])
+    if (!API_MODE) return
+    let active = true
+    void apiRequest<{ enabled: boolean }>('/v1/auth/registration-status')
+      .then((result) => { if (active) setRegistrationEnabled(Boolean(result.enabled)) })
+      .catch(() => { if (active) setRegistrationEnabled(false) })
+    return () => { active = false }
+  }, [])
 
+  // Restore the API session or persist demo data and keep navigation in sync.
   useEffect(() => {
     if (API_MODE) return
     try {
@@ -1471,7 +1277,7 @@ function App() {
   }, [team])
 
   useEffect(() => {
-    if (API_MODE || !session || session.role === 'Super Admin') return
+    if (API_MODE || !session) return
     const organization = organizations.find((item) => item.id === session.organizationId)
     const member = session.role === 'Counselor' ? team.find((item) => item.email.toLowerCase() === session.email.toLowerCase()) : undefined
     if (organization?.status === 'Approved' && (session.role !== 'Counselor' || member?.active)) return
@@ -1490,25 +1296,18 @@ function App() {
       try {
         const result = await apiRequest<{ session: ApiSession; organization: ApiOrganization | null }>('/v1/auth/me')
         if (result.session.role === 'platform_admin') {
-          const platformResult = await apiRequest<{ organizations: ApiOrganization[] }>('/v1/platform/organizations')
-          if (!active) return
-          const platformOrganizations = platformResult.organizations.map(mapApiOrganization)
-          setSession(mapApiSession(result.session))
-          setOrganizations(platformOrganizations)
-          setSelectedOrganizationId(platformOrganizations.find((organization) => organization.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID)
-          setPage('organizations')
-          if (window.location.hash !== '#/organizations') window.location.hash = '/organizations'
-          return
+          throw new Error('Platform administration is not available in this organization workspace.')
         }
         if (!result.organization) throw new Error('Your account is not linked to an organization.')
         const tenant = mapApiOrganization(result.organization)
         const data = await loadApiOrganizationData(tenant.id)
-        const apiTeam = result.session.role === 'counselor' ? null : await loadApiTeam()
+        const apiTeam = ['owner', 'admin'].includes(result.session.role)
+          ? await loadApiTeam()
+          : null
         if (!active) return
         setSession(mapApiSession(result.session))
         setOrganizations([tenant])
-        setWorkspaces((previous) => ({ ...previous, [tenant.id]: data.workspace }))
-        setApiUsage(data.usage)
+        setWorkspaces((previous) => ({ ...previous, [tenant.id]: data }))
         setTeam(apiTeam?.members ?? [])
         setInvitations(apiTeam?.invitations ?? [])
       } catch (error) {
@@ -1524,7 +1323,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!API_MODE || !apiReady || !session?.organizationId || session.role === 'Super Admin' || session.role === 'Counselor') return
+    if (!API_MODE || !apiReady || !session?.organizationId || !['owner', 'admin'].includes(session.apiRole ?? '')) return
     const tenantId = session.organizationId
     const timer = window.setTimeout(() => {
       void apiRequest(`/v1/workspaces/${encodeURIComponent(tenantId)}`, {
@@ -1540,11 +1339,8 @@ function App() {
   useEffect(() => {
     const onHashChange = () => {
       const key = window.location.hash.replace(/^#\/?/, '').split('?')[0] as PageKey
-      const roleNavigation = user === 'Counselor' ? counselorNavigation : user === 'Super Admin' ? navigation : adminNavigation
-      const allowedNavigation = API_MODE && user === 'Super Admin'
-        ? roleNavigation.filter((item) => ['organizations', 'platform-analytics', 'payments', 'revenue'].includes(item.key))
-        : roleNavigation
-      if (allowedNavigation.some((item) => item.key === key)) setPage(key)
+      const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+      if (roleNavigation.some((item) => item.key === key)) setPage(key)
       else {
         setPage('overview')
         window.location.hash = '/overview'
@@ -1583,11 +1379,8 @@ function App() {
 
   // Keep the selected page and browser URL aligned with the user's allowed navigation.
   const navigate = (next: PageKey) => {
-    const roleNavigation = user === 'Counselor' ? counselorNavigation : user === 'Super Admin' ? navigation : adminNavigation
-    const allowedNavigation = API_MODE && user === 'Super Admin'
-      ? roleNavigation.filter((item) => ['organizations', 'platform-analytics', 'payments', 'revenue'].includes(item.key))
-      : roleNavigation
-    if (!allowedNavigation.some((item) => item.key === next)) {
+    const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+    if (!roleNavigation.some((item) => item.key === next)) {
       setPage('overview')
       window.location.hash = '/overview'
       return
@@ -1599,25 +1392,16 @@ function App() {
   // Authentication actions: apply sessions, sign in/out, register, and recover accounts.
   const applyApiSession = async (result: { session: ApiSession; organization: ApiOrganization | null }) => {
     if (result.session.role === 'platform_admin') {
-      const platformResult = await apiRequest<{ organizations: ApiOrganization[] }>('/v1/platform/organizations')
-      const platformOrganizations = platformResult.organizations.map(mapApiOrganization)
-      setSession(mapApiSession(result.session))
-      setOrganizations(platformOrganizations)
-      setTeam([])
-      setInvitations([])
-      setSelectedOrganizationId(platformOrganizations.find((organization) => organization.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID)
-      setApiReady(true)
-      setPage('organizations')
-      if (window.location.hash !== '#/organizations') window.location.hash = '/organizations'
-      return
+      throw new Error('Platform administration is not available in this organization workspace.')
     }
     if (!result.organization) throw new Error('Your account is not linked to an organization.')
     const tenant = mapApiOrganization(result.organization)
     const data = await loadApiOrganizationData(tenant.id)
-    const apiTeam = result.session.role === 'counselor' ? null : await loadApiTeam()
+    const apiTeam = ['owner', 'admin'].includes(result.session.role)
+      ? await loadApiTeam()
+      : null
     setOrganizations([tenant])
-    setWorkspaces((previous) => ({ ...previous, [tenant.id]: data.workspace }))
-    setApiUsage(data.usage)
+    setWorkspaces((previous) => ({ ...previous, [tenant.id]: data }))
     setSession(mapApiSession(result.session))
     setTeam(apiTeam?.members ?? [])
     setInvitations(apiTeam?.invitations ?? [])
@@ -1637,29 +1421,22 @@ function App() {
     }
     const normalizedEmail = email.trim().toLowerCase()
     let nextSession: DemoSession | undefined
-    if (normalizedEmail === 'superadmin@vilasat.ai') {
-      nextSession = { role: 'Super Admin', organizationId: DEMO_ORGANIZATION_ID, name: 'Platform team', email: normalizedEmail }
-    } else {
     const organization = organizations.find((item) => item.ownerEmail.toLowerCase() === normalizedEmail)
     if (organization && organization.status !== 'Approved') {
       return `This organization is ${organization.status.toLowerCase()}. Contact support for assistance.`
     }
-      if (organization?.status === 'Approved') {
-        nextSession = { role: 'Admin', organizationId: organization.id, name: organization.ownerName, email: normalizedEmail }
-      } else {
-        const member = team.find((item) => item.email.toLowerCase() === normalizedEmail)
-        const memberOrganization = organizations.find((item) => item.id === member?.organizationId)
-        if (member && !member.active) return 'This counsellor account is inactive. Ask your organization owner for help.'
-        if (member && memberOrganization?.status === 'Approved') {
-          nextSession = { role: 'Counselor', organizationId: member.organizationId, name: member.name, email: normalizedEmail }
-        }
+    if (organization?.status === 'Approved') {
+      nextSession = { role: 'Admin', organizationId: organization.id, name: organization.ownerName, email: normalizedEmail }
+    } else {
+      const member = team.find((item) => item.email.toLowerCase() === normalizedEmail)
+      const memberOrganization = organizations.find((item) => item.id === member?.organizationId)
+      if (member && !member.active) return 'This counsellor account is inactive. Ask your organization owner for help.'
+      if (member && memberOrganization?.status === 'Approved') {
+        nextSession = { role: 'Counselor', organizationId: member.organizationId, name: member.name, email: normalizedEmail }
       }
     }
     if (!nextSession) return 'No active demo account matches this email. Register an organization or use a demo account.'
     setSession(nextSession)
-    if (nextSession.role === 'Super Admin') {
-      setSelectedOrganizationId(organizations.find((item) => item.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID)
-    }
     setPage('overview')
     if (window.location.hash !== '#/overview') window.location.hash = '/overview'
     try {
@@ -1677,7 +1454,6 @@ function App() {
       })
     }
     setSession(null)
-    setApiUsage(null)
     setTeam([])
     setInvitations([])
     setPage('overview')
@@ -1768,64 +1544,7 @@ function App() {
     await applyApiSession(result)
   }
 
-  // Organization, subscription, and team administration actions.
-  const updateOrganizationStatus = async (id: string, status: OrganizationStatus) => {
-    if (API_MODE) {
-      try {
-        await apiRequest(`/v1/platform/organizations/${encodeURIComponent(id)}/status`, {
-          method: 'PATCH',
-          body: JSON.stringify({ status: status === 'Suspended' ? 'suspended' : 'active' }),
-        })
-        const result = await apiRequest<{ organizations: ApiOrganization[] }>('/v1/platform/organizations')
-        const updatedOrganizations = result.organizations.map(mapApiOrganization)
-        setOrganizations(updatedOrganizations)
-        if (status === 'Suspended' && selectedOrganizationId === id) {
-          setSelectedOrganizationId(updatedOrganizations.find((organization) => organization.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID)
-        }
-        setToast(`Organization status updated to ${status.toLowerCase()}.`)
-      } catch (error) {
-        setToast(error instanceof Error ? `Organization update failed: ${error.message}` : 'Organization update failed.')
-      }
-      return
-    }
-    setOrganizations((previous) => previous.map((organization) => organization.id === id ? { ...organization, status } : organization))
-    if (status !== 'Approved' && selectedOrganizationId === id) {
-      setSelectedOrganizationId(organizations.find((organization) => organization.id !== id && organization.status === 'Approved')?.id ?? DEMO_ORGANIZATION_ID)
-    }
-    setToast(`Organization status updated to ${status.toLowerCase()}.`)
-  }
-
-  const selectSubscriptionPlan = async (planId: SubscriptionPlanId) => {
-    if (!subscriptionPlans.some((plan) => plan.id === planId)) {
-      setToast('Choose a valid calling plan.')
-      return
-    }
-    if (API_MODE) {
-      try {
-        if (planId === 'enterprise') {
-          setToast('Enterprise pricing requires a negotiated quote. Contact your account representative.')
-          return
-        }
-        const result = await apiRequest<{ subscriptionId: string; shortUrl: string | null }>('/v1/billing/subscription', {
-          method: 'POST',
-          body: JSON.stringify({ planId }),
-        })
-        if (!result.shortUrl) {
-          setToast('Subscription created, but the payment provider did not return a checkout link. Contact support.')
-          return
-        }
-        window.location.assign(result.shortUrl)
-      } catch (error) {
-        setToast(error instanceof Error ? `Subscription could not be started: ${error.message}` : 'Subscription could not be started.')
-      }
-      return
-    }
-    setOrganizations((previous) => previous.map((organization) =>
-      organization.id === activeOrganizationId ? { ...organization, subscriptionPlan: planId } : organization,
-    ))
-    setToast('Plan saved for this local demo organization. No payment was collected.')
-  }
-
+  // Team administration actions.
   const addTeamMember = async (name: string, email: string): Promise<string | undefined> => {
     if (!name.trim() || !email.trim()) return 'Enter the counsellor name and work email.'
     const normalizedEmail = email.trim().toLowerCase()
@@ -1906,11 +1625,6 @@ function App() {
   const showCallDemo = (lead?: Lead, campaign = 'Manual test call'): boolean => {
     if (API_MODE) {
       setToast('Live voice calling is not connected yet. No call was placed.')
-      return false
-    }
-    if (!activeOrganization.subscriptionPlan) {
-      setToast('Choose a calling plan before using the demo calling service.')
-      navigate('plans')
       return false
     }
     const target = lead ?? consentedLeads[0]
@@ -2068,31 +1782,15 @@ function App() {
 
   const newCampaignButton = <button type="button" className="button button-primary top-new" onClick={() => setModal('campaign')}><Plus size={16} />New campaign</button>
 
-  // Refresh current organization data or platform billing data from the API.
+  // Refresh current organization data from the API.
   const refreshWorkspace = async () => {
-    if (API_MODE && user === 'Super Admin' && ['platform-analytics', 'payments', 'revenue'].includes(page)) {
-      try {
-        if (page === 'payments') {
-          const result = await apiRequest<{ payments: PlatformPayment[] }>('/v1/platform/payments')
-          setPlatformPayments(result.payments)
-        } else {
-          const result = await apiRequest<PlatformAnalytics>('/v1/platform/analytics')
-          setPlatformAnalytics(result)
-        }
-        setToast('Platform data refreshed from the server.')
-      } catch (error) {
-        setToast(error instanceof Error ? `Refresh failed: ${error.message}` : 'Platform data refresh failed.')
-      }
-      return
-    }
     if (!API_MODE || !session?.organizationId) {
       setToast('Workspace refreshed from local demo data.')
       return
     }
     try {
       const data = await loadApiOrganizationData(session.organizationId)
-      setWorkspaces((previous) => ({ ...previous, [session.organizationId]: data.workspace }))
-      setApiUsage(data.usage)
+      setWorkspaces((previous) => ({ ...previous, [session.organizationId]: data }))
       setToast('Workspace refreshed from the server.')
     } catch (error) {
       setToast(error instanceof Error ? `Refresh failed: ${error.message}` : 'Workspace refresh failed.')
@@ -2107,12 +1805,11 @@ function App() {
     onRequestPasswordReset={requestPasswordReset}
     onResetPassword={resetPassword}
     onAcceptInvitation={acceptCounselorInvitation}
+    registrationEnabled={registrationEnabled}
   />
 
-  const roleNavigation = user === 'Counselor' ? counselorNavigation : user === 'Super Admin' ? navigation : adminNavigation
-  const visibleNavigation = API_MODE && user === 'Super Admin'
-    ? roleNavigation.filter((item) => ['organizations', 'platform-analytics', 'payments', 'revenue'].includes(item.key))
-    : roleNavigation
+  const roleNavigation = user === 'Counselor' ? counselorNavigation : adminNavigation
+  const visibleNavigation = roleNavigation
   const activePage = visibleNavigation.some((item) => item.key === page) ? page : 'overview'
   const currentNav = visibleNavigation.find((item) => item.key === activePage)
   const assignedLeadIds = new Set(roleLeads.map((lead) => lead.id))
@@ -2123,28 +1820,13 @@ function App() {
     ? workspace.appointments.filter((appointment) => appointment.counselor === counselorName)
     : workspace.appointments
   const activeCounselors = team.filter((member) => member.organizationId === activeOrganizationId && member.active)
-  const localPlatformAnalytics: PlatformAnalytics = {
-    organizations: organizations.length,
-    activeOrganizations: organizations.filter((organization) => organization.status === 'Approved').length,
-    activeSubscriptions: organizations.filter((organization) => organization.subscriptionPlan !== undefined).length,
-    callAttempts: Object.values(workspaces).reduce((total, item) => total + item.calls.length, 0),
-    paymentCount: 0,
-    collectedRevenuePaise: 0,
-    collectedRevenueThisMonthPaise: 0,
-    monthlyRevenue: Array.from({ length: 12 }, (_, index) => {
-      const month = new Date()
-      month.setDate(1)
-      month.setMonth(month.getMonth() - 11 + index)
-      return { month: `${month.getFullYear()}-${String(month.getMonth() + 1).padStart(2, '0')}`, amountPaise: 0 }
-    }),
-  }
 
   // Main signed-in layout: sidebar, toolbar, routed page content, and modal dialogs.
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand"><div className="brand-mark"><GraduationCap size={23} /></div><div className="brand-copy"><div className="brand-name">Vilasat</div><div className="brand-caption">Admission assistant</div></div></div>
-        {(user === 'Counselor' ? ['My desk'] : user === 'Super Admin' ? ['Workspace', 'Manage', 'Platform'] : ['Workspace', 'Manage']).map((group) => (
+        {(user === 'Counselor' ? ['My desk'] : ['Workspace', 'Manage']).map((group) => (
           <div key={group}>
             <div className="side-label">{group}</div>
             <nav className="nav-list" aria-label={`${group} navigation`}>
@@ -2163,24 +1845,32 @@ function App() {
           <div className="runtime-note">No provider connected<br />Calling window 10:00–19:00 IST</div>
         </div>
         <button type="button" className="profile-button" onClick={signOut} title={API_MODE ? 'Sign out' : 'Sign out of local demo'}>
-          <span className="avatar">{user === 'Super Admin' ? 'SA' : initials(session?.name ?? '')}</span><span className="profile-copy"><span className="profile-name">{session?.name}</span><span className="profile-role">{user === 'Super Admin' ? 'Super admin' : user === 'Admin' ? 'Organization owner' : 'Counsellor'} · Sign out</span></span><LogOut className="profile-more" size={15} style={{ marginLeft: 'auto', color: '#91b7aa' }} />
+          <span className="avatar">{initials(session?.name ?? '')}</span><span className="profile-copy"><span className="profile-name">{session?.name}</span><span className="profile-role">{user === 'Admin' ? 'Organization owner' : 'Counsellor'} · Sign out</span></span><LogOut className="profile-more" size={15} style={{ marginLeft: 'auto', color: '#91b7aa' }} />
         </button>
       </aside>
 
       <div className="workspace">
         <header className="topbar">
-          <div><div className="eyebrow">{user === 'Counselor' ? 'Counsellor workspace' : user === 'Super Admin' ? 'Platform operations' : 'Workspace'}</div><div className="top-title">{user === 'Counselor' && activePage === 'overview' ? 'My desk' : currentNav?.label ?? 'Overview'}</div></div>
+          <div><div className="eyebrow">{user === 'Counselor' ? 'Counsellor workspace' : 'Workspace'}</div><div className="top-title">{user === 'Counselor' && activePage === 'overview' ? 'My desk' : currentNav?.label ?? 'Overview'}</div></div>
           <div className="top-actions">
-            <select
-              className="select-control institution-select"
-              aria-label="Institution"
+               <select
+  id="institution-select"
+  name="institution"
+  className="select-control institution-select"
+  aria-label="Institution"
               value={activeOrganizationId}
-              disabled={user !== 'Super Admin'}
-              onChange={(event) => setSelectedOrganizationId(event.target.value)}
+              disabled
+              onChange={() => undefined}
             >
-              {(user === 'Super Admin' ? organizations.filter((organization) => organization.status === 'Approved') : [activeOrganization]).map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
+              {[activeOrganization].map((organization) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
             </select>
-            <select className="select-control date-select" aria-label="Date range"><option>Last 14 days</option><option>Last 30 days</option><option>This month</option></select>
+            <select
+              id="date-range-select"
+              name="dateRange"
+              className="select-control date-select"
+              aria-label="Date range"
+            ><option>Last 14 days</option><option>Last 30 days</option><option>This month</option></select>
+            <NotificationsBell apiMode={API_MODE} onNotify={(message) => setToast(message)} />
             <button type="button" className="icon-button refresh-button" title="Refresh workspace" aria-label="Refresh workspace" onClick={() => void refreshWorkspace()}><RefreshCw size={17} /></button>
             {user !== 'Counselor' && newCampaignButton}
           </div>
@@ -2191,7 +1881,7 @@ function App() {
             <Suspense fallback={<Loading label="Loading page..." />}>
           {activePage === 'overview' && (user === 'Counselor'
             ? <CounselorOverview counselorName={counselorName} leads={roleLeads} calls={roleCalls} appointments={roleAppointments} onNavigate={navigate} onTestCall={() => showCallDemo()} onBook={() => setModal('appointment')} />
-            : <Overview workspace={workspace} connectRate={connectRate} isSuperAdmin={user === 'Super Admin'} greeting={session?.name ?? activeOrganization.ownerName} onNavigate={navigate} onImport={() => fileInput.current?.click()} onTestCall={() => showCallDemo()} onNewCampaign={() => setModal('campaign')} onBook={() => setModal('appointment')} />)}
+            : <Overview workspace={workspace} connectRate={connectRate} greeting={session?.name ?? activeOrganization.ownerName} onNavigate={navigate} onImport={() => fileInput.current?.click()} onTestCall={() => showCallDemo()} onNewCampaign={() => setModal('campaign')} onBook={() => setModal('appointment')} />)}
           {activePage === 'leads' && <LeadsPage leads={filteredLeads} total={roleLeads.length} sources={Array.from(new Set(roleLeads.map((lead) => lead.source)))} counselors={activeCounselors.map((member) => member.name)} query={query} setQuery={setQuery} statusFilter={statusFilter} setStatusFilter={setStatusFilter} sourceFilter={sourceFilter} setSourceFilter={setSourceFilter} canManage={user !== 'Counselor'} onAssign={(id, name) => updateLead(id, { assignedCounselor: name || undefined })} onAdd={() => setModal('lead')} onImport={() => fileInput.current?.click()} onExport={exportLeads} onSelect={(lead) => { setSelectedLead(lead); setModal('lead-detail') }} />}
           {activePage === 'campaigns' && (
             <CampaignsPage
@@ -2212,25 +1902,21 @@ function App() {
               }))}
               onRun={(campaign) => showCallDemo(undefined, campaign.name)}
               onNotify={(msg) => setToast(msg)}
+              apiMode={API_MODE}
+              canManage={user !== 'Counselor'}
             />
           )}
           {activePage === 'calls' && <CallsPage calls={roleCalls.filter((call) => !callSearch || `${call.leadName} ${call.summary} ${call.outcome}`.toLowerCase().includes(callSearch.toLowerCase()))} query={callSearch} setQuery={setCallSearch} onTestCall={() => showCallDemo()} />}
           {activePage === 'appointments' && <AppointmentsPage appointments={roleAppointments.filter((item) => appointmentFilter === 'All' || item.status === appointmentFilter)} filter={appointmentFilter} setFilter={setAppointmentFilter} onNew={() => setModal('appointment')} onStatus={(id, status) => setWorkspace((previous) => ({ ...previous, appointments: previous.appointments.map((item) => item.id === id ? { ...item, status } : item) }))} />}
           {activePage === 'knowledge' && <KnowledgePage items={workspace.knowledge} query={knowledgeQuery} setQuery={setKnowledgeQuery} answer={knowledgeAnswer} setAnswer={setKnowledgeAnswer} canManage={user !== 'Counselor'} onNew={() => setModal('knowledge')} onApprove={(id) => { setWorkspace((previous) => ({ ...previous, knowledge: previous.knowledge.map((item) => item.id === id ? { ...item, status: 'Approved' } : item) })); setToast('Information approved for the demo knowledge base.') }} />}
           {activePage === 'compliance' && user !== 'Counselor' && <CompliancePage settings={workspace.compliance} leads={workspace.leads} onToggle={(key) => setWorkspace((previous) => ({ ...previous, compliance: { ...previous.compliance, [key]: !previous.compliance[key] } }))} onOptOut={(id) => { updateLead(id, { consent: false, status: 'Opted out' }); setToast('Lead added to the local do-not-call suppression list.') }} />}
-          {activePage === 'platform-analytics' && user === 'Super Admin' && <PlatformAnalyticsPage analytics={API_MODE ? platformAnalytics : localPlatformAnalytics} loading={platformLoading} error={platformError} demo={!API_MODE} onNavigate={navigate} />}
           {activePage === 'analytics' && user !== 'Counselor' && <AnalyticsPage workspace={workspace} connectRate={connectRate} />}
           {activePage === 'students' && <StudentsPage apiMode={API_MODE} canManage={user !== 'Counselor'} />}
           {activePage === 'colleges' && user !== 'Counselor' && <CollegesPage apiMode={API_MODE} canManage />}
           {activePage === 'performance' && <PerformancePage apiMode={API_MODE} canManage={user !== 'Counselor'} />}
           {activePage === 'schedule' && user !== 'Counselor' && <SchedulePage apiMode={API_MODE} canManage />}
           {activePage === 'integrations' && user !== 'Counselor' && <IntegrationsPage apiMode={API_MODE} canManage />}
-          {activePage === 'payments' && user === 'Super Admin' && <PlatformPaymentsPage payments={platformPayments} loading={platformLoading} error={platformError} demo={!API_MODE} />}
-          {activePage === 'revenue' && user === 'Super Admin' && <PlatformRevenuePage analytics={API_MODE ? platformAnalytics : localPlatformAnalytics} loading={platformLoading} error={platformError} demo={!API_MODE} onNavigate={navigate} />}
           {activePage === 'settings' && user !== 'Counselor' && <SettingsPage onReset={resetActiveWorkspace} user={user} organization={activeOrganization} />}
-          {activePage === 'plans' && user !== 'Counselor' && <PlansUsagePage organization={activeOrganization} calls={workspace.calls} onSelectPlan={selectSubscriptionPlan} onTestCall={() => showCallDemo()} apiMode={API_MODE} apiUsage={apiUsage} />}
-          {activePage === 'operations' && user === 'Super Admin' && <OperationsPage workspace={workspace} onReset={resetActiveWorkspace} />}
-          {activePage === 'organizations' && user === 'Super Admin' && <OrganizationsPage organizations={organizations} team={team} workspaces={workspaces} onStatusChange={updateOrganizationStatus} />}
           {activePage === 'team' && user !== 'Counselor' && <TeamPage members={team.filter((member) => member.organizationId === activeOrganizationId)} invitations={invitations} workspace={workspace} onAdd={addTeamMember} onToggle={toggleTeamMember} apiMode={API_MODE} />}
             </Suspense>
           </ErrorBoundary>
@@ -2252,11 +1938,10 @@ function App() {
   )
 }
 
-// Admin and platform overview dashboard.
-function Overview({ workspace, connectRate, isSuperAdmin, greeting, onNavigate, onImport, onTestCall, onNewCampaign, onBook }: {
+// Admin overview dashboard.
+function Overview({ workspace, connectRate, greeting, onNavigate, onImport, onTestCall, onNewCampaign, onBook }: {
   workspace: WorkspaceData
   connectRate: number
-  isSuperAdmin: boolean
   greeting: string
   onNavigate: (page: PageKey) => void
   onImport: () => void
@@ -2271,7 +1956,7 @@ function Overview({ workspace, connectRate, isSuperAdmin, greeting, onNavigate, 
   const recent = workspace.calls.slice(0, 4)
   return (
     <>
-      <PageIntro eyebrow={isSuperAdmin ? 'Platform operations · 14 day snapshot' : 'Admissions desk · 14 day snapshot'} title={`Welcome, ${greeting}`} description="Here is how the admission desk is performing. The AI assistant discloses itself on every call and shares only verified information." actions={<>{onImport && <button className="button button-primary" type="button" onClick={onImport}><Upload size={15} />Import lead file</button>}<button className="button button-secondary" type="button" onClick={onTestCall}><Phone size={15} />Test a call</button></>} />
+      <PageIntro eyebrow="Admissions desk · 14 day snapshot" title={`Welcome, ${greeting}`} description="Here is how the admission desk is performing. The AI assistant discloses itself on every call and shares only verified information." actions={<>{onImport && <button className="button button-primary" type="button" onClick={onImport}><Upload size={15} />Import lead file</button>}<button className="button button-secondary" type="button" onClick={onTestCall}><Phone size={15} />Test a call</button></>} />
       <div className="grid kpi-grid">
         <Kpi label="Total leads" value={workspace.leads.length} sub={`${workspace.leads.filter((lead) => lead.consent).length} with consent`} color="#138475" soft="#e3f2ea" icon={UsersRound} />
         <Kpi label="Calls placed" value={workspace.calls.length} sub={`${workspace.calls.filter((call) => call.outcome !== 'No conversation').length} conversations`} color="#5881b2" soft="#e8effa" icon={PhoneCall} />
@@ -2578,172 +2263,6 @@ function AnalyticsPage({ workspace, connectRate }: { workspace: WorkspaceData; c
   )
 }
 
-function formatPaise(amountPaise: number, currency = 'INR'): string {
-  return new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency,
-    maximumFractionDigits: 2,
-  }).format(amountPaise / 100)
-}
-
-// Cross-organization adoption and verified revenue metrics.
-function PlatformAnalyticsPage({ analytics, loading, error, demo, onNavigate }: {
-  analytics: PlatformAnalytics | null
-  loading: boolean
-  error: string
-  demo: boolean
-  onNavigate: (page: PageKey) => void
-}) {
-  const data = analytics ?? {
-    organizations: 0,
-    activeOrganizations: 0,
-    activeSubscriptions: 0,
-    callAttempts: 0,
-    paymentCount: 0,
-    collectedRevenuePaise: 0,
-    collectedRevenueThisMonthPaise: 0,
-    monthlyRevenue: [],
-  }
-  const maxRevenue = Math.max(1, ...data.monthlyRevenue.map((item) => item.amountPaise))
-  return (
-    <>
-      <PageIntro eyebrow="Platform metrics" title="Analytics" description="A cross-organization view of platform adoption, subscription activity, call records, and verified payment collections." actions={<button type="button" className="button button-secondary" onClick={() => onNavigate('revenue')}><ArrowUpRight size={15} />View revenue</button>} />
-      {demo && <div className="demo-banner"><ShieldAlert size={16} /><span><strong>Local demo metrics.</strong> Organization and call counts come from this browser. Revenue and payments are zero because the demo does not process payments.</span></div>}
-      {error && <div className="login-error" role="alert">{error}</div>}
-      {(analytics || demo) && <div className="grid kpi-grid">
-        <Kpi label="Organizations" value={data.organizations} sub={`${data.activeOrganizations} active`} color="#138475" soft="#e3f2ea" icon={Building2} />
-        <Kpi label="Active subscriptions" value={data.activeSubscriptions} sub="Currently active plans" color="#5881b2" soft="#e8effa" icon={CreditCard} />
-        <Kpi label="Call attempts" value={data.callAttempts.toLocaleString('en-IN')} sub="Persisted platform records" color="#7654a8" soft="#f0eafa" icon={PhoneCall} />
-        <Kpi label="Collected this month" value={formatPaise(data.collectedRevenueThisMonthPaise)} sub="Verified Razorpay charges" color="#d58b39" soft="#fbf0d9" icon={Activity} />
-      </div>}
-      <section className="panel">
-        <div className="panel-heading"><div><h2>Collected revenue · last 12 months</h2><p>Revenue is counted only after a verified captured-payment webhook.</p></div><button className="link-button" type="button" onClick={() => onNavigate('payments')}>Payment records <ArrowUpRight size={13} /></button></div>
-        {loading && <div className="call-footer">Loading platform metrics…</div>}
-        {!loading && !error && data.monthlyRevenue.length > 0 ? <div className="revenue-chart" aria-label="Monthly collected revenue">
-          {data.monthlyRevenue.map((item) => <div className="revenue-column" key={item.month} title={`${item.month}: ${formatPaise(item.amountPaise)}`}>
-            <strong>{formatPaise(item.amountPaise)}</strong>
-            <div className="revenue-bar-track"><span style={{ height: `${item.amountPaise ? Math.max(5, item.amountPaise / maxRevenue * 100) : 0}%` }} /></div>
-            <small>{new Date(`${item.month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })}</small>
-          </div>)}
-        </div> : !loading && !error && <EmptyState title={demo ? 'No collected revenue in demo mode' : 'No payment history yet'} detail={demo ? 'Payment collection is not enabled for local demo accounts.' : 'Verified subscription charge events will appear here after billing is configured.'} />}
-      </section>
-      <div className="call-footer" style={{ marginTop: 14 }}>{demo ? 'Demo amounts are intentionally not invented.' : 'Payment history begins when the payment-record migration is deployed; older Razorpay charges are not backfilled.'}</div>
-    </>
-  )
-}
-
-// Verified subscription payment records.
-function PlatformPaymentsPage({ payments, loading, error, demo }: {
-  payments: PlatformPayment[]
-  loading: boolean
-  error: string
-  demo: boolean
-}) {
-  return (
-    <>
-      <PageIntro eyebrow="Platform billing" title="Payments" description="Review successful Razorpay subscription charges recorded from verified webhooks." actions={<Badge>{payments.length} records</Badge>} />
-      {demo && <div className="demo-banner"><ShieldAlert size={16} /><span><strong>Demo mode.</strong> No payments have been processed. The rows here will populate only in the server-backed platform admin.</span></div>}
-      {error && <div className="login-error" role="alert">{error}</div>}
-      <div className="table-panel"><div className="table-wrap">
-        <table><thead><tr><th>Payment ID</th><th>Organization</th><th>Plan</th><th>Amount</th><th>Currency</th><th>Captured at</th><th>Status</th></tr></thead>
-          <tbody>{payments.map((payment) => <tr key={payment.paymentId}>
-            <td><strong>{payment.paymentId}</strong></td><td>{payment.organizationName}</td>
-            <td>{subscriptionPlans.find((plan) => plan.id === payment.planId)?.name ?? payment.planId}</td>
-            <td>{formatPaise(payment.amountPaise, payment.currency)}</td><td>{payment.currency}</td>
-            <td>{new Date(payment.capturedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}</td>
-            <td><Badge>Captured</Badge></td>
-          </tr>)}</tbody>
-        </table>
-        {!loading && !error && !payments.length && <EmptyState title={demo ? 'No demo payments' : 'No captured payments yet'} detail={demo ? 'Local demo subscriptions do not charge a payment method.' : 'Successful subscription charges will appear after Razorpay sends a verified webhook.'} />}
-        {loading && <div className="call-footer">Loading payment records…</div>}
-      </div><div className="table-foot"><span>Only verified captured charges are shown.</span><span>Showing the latest 200 records.</span></div></div>
-      <div className="call-footer" style={{ marginTop: 14 }}>Refunds, chargebacks, and historical transactions are not included in this payment feed yet.</div>
-    </>
-  )
-}
-
-// Revenue overview and billing history.
-function PlatformRevenuePage({ analytics, loading, error, demo, onNavigate }: {
-  analytics: PlatformAnalytics | null
-  loading: boolean
-  error: string
-  demo: boolean
-  onNavigate: (page: PageKey) => void
-}) {
-  const total = analytics?.collectedRevenuePaise ?? 0
-  const month = analytics?.collectedRevenueThisMonthPaise ?? 0
-  return (
-    <>
-      <PageIntro eyebrow="Platform billing" title="Revenue" description="Revenue totals are based on captured payments received from verified Razorpay subscription webhooks—not plan prices or projected recurring charges." actions={<button type="button" className="button button-secondary" onClick={() => onNavigate('payments')}><CreditCard size={15} />View payments</button>} />
-      {demo && <div className="demo-banner"><ShieldAlert size={16} /><span><strong>Local demo mode.</strong> No payment provider is connected, so collected revenue remains ₹0.</span></div>}
-      {error && <div className="login-error" role="alert">{error}</div>}
-      {(analytics || demo) && <div className="grid kpi-grid">
-        <Kpi label="All-time collected" value={formatPaise(total)} sub="Captured payment records" color="#138475" soft="#e3f2ea" icon={CreditCard} />
-        <Kpi label="Collected this month" value={formatPaise(month)} sub="Current calendar month" color="#d58b39" soft="#fbf0d9" icon={Activity} />
-        <Kpi label="Active subscriptions" value={analytics?.activeSubscriptions ?? 0} sub="Not counted as revenue until charged" color="#5881b2" soft="#e8effa" icon={CheckCircle2} />
-        <Kpi label="Payment records" value={loading ? '…' : analytics?.paymentCount ?? 0} sub="Captured charges recorded" color="#7654a8" soft="#f0eafa" icon={FileText} />
-      </div>}
-      <section className="panel">
-        <div className="panel-heading"><div><h2>Monthly collections</h2><p>Based on the provider capture timestamp.</p></div></div>
-        {loading && <div className="call-footer">Loading revenue totals…</div>}
-        {!loading && !error && analytics?.monthlyRevenue.length ? <div className="revenue-chart" aria-label="Monthly collected revenue">
-          {analytics.monthlyRevenue.map((item) => {
-            const max = Math.max(1, ...analytics.monthlyRevenue.map((entry) => entry.amountPaise))
-            return <div className="revenue-column" key={item.month} title={`${item.month}: ${formatPaise(item.amountPaise)}`}>
-              <strong>{formatPaise(item.amountPaise)}</strong>
-              <div className="revenue-bar-track"><span style={{ height: `${item.amountPaise ? Math.max(5, item.amountPaise / max * 100) : 0}%` }} /></div>
-              <small>{new Date(`${item.month}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })}</small>
-            </div>
-          })}
-        </div> : !loading && !error && <EmptyState title="No collections recorded" detail="Verified captured payments will be included as Razorpay charge webhooks arrive." />}
-      </section>
-      <div className="call-footer" style={{ marginTop: 14 }}>The payments migration does not import historical charges. Totals start with verified payment events received after deployment.</div>
-    </>
-  )
-}
-
-// Operational tools for resetting the active workspace.
-function OperationsPage({ workspace, onReset }: { workspace: WorkspaceData; onReset: () => void }) {
-  const browserVoiceAvailable = 'speechSynthesis' in window && window.speechSynthesis.getVoices().length > 0
-  return (
-    <>
-      <PageIntro eyebrow="Platform operations" title="Super Admin" description="Monitor this demo instance and run local maintenance actions. Super Admin includes all institute-admin permissions." />
-      <div className="demo-banner"><ShieldAlert size={16} /><span><strong>Demo-only access.</strong> This role is stored in this browser and is not protected by server authentication. It cannot manage a deployed service or other users' devices.</span></div>
-      <div className="grid operations-grid">
-        <section className="panel">
-          <div className="panel-heading"><div><h2>Application status</h2><p>Current browser instance</p></div><Badge>Running</Badge></div>
-          <div className="setting-list">
-            <div className="setting-row"><div><strong>Application</strong><small>Frontend is active in this browser</small></div><Badge>Online</Badge></div>
-            <div className="setting-row"><div><strong>Workspace storage</strong><small>Browser local storage · this device only</small></div><Badge>Local</Badge></div>
-            <div className="setting-row"><div><strong>Browser voice playback</strong><small>{browserVoiceAvailable ? 'Installed language voices are available' : 'Language voice availability is checked during playback'}</small></div><Badge>{browserVoiceAvailable ? 'Ready' : 'Check on playback'}</Badge></div>
-            <div className="setting-row"><div><strong>Telephony / integrations</strong><small>No providers or live calls are connected</small></div><Badge>Offline</Badge></div>
-          </div>
-        </section>
-        <section className="panel">
-          <div className="panel-heading"><div><h2>Workspace inventory</h2><p>Records currently stored in this browser</p></div><Badge>Local demo</Badge></div>
-          <dl className="detail-list">
-            <dt>Student leads</dt><dd>{workspace.leads.length}</dd>
-            <dt>Call records</dt><dd>{workspace.calls.length}</dd>
-            <dt>Campaigns</dt><dd>{workspace.campaigns.length}</dd>
-            <dt>Appointments</dt><dd>{workspace.appointments.length}</dd>
-            <dt>Knowledge items</dt><dd>{workspace.knowledge.length}</dd>
-          </dl>
-        </section>
-        <section className="panel">
-          <div className="panel-heading"><div><h2>Maintenance</h2><p>Actions affect only this browser's demo data</p></div></div>
-          <p className="muted" style={{ fontSize: 11, lineHeight: 1.7 }}>Reload the local application or restore the original sample workspace. Export any data you need before resetting.</p>
-          <div className="intro-actions" style={{ marginTop: 12 }}>
-            <button type="button" className="button button-secondary" onClick={() => window.location.reload()}><RefreshCw size={14} />Reload application</button>
-            <button type="button" className="button button-danger" onClick={() => {
-              if (window.confirm('Restore the original sample data? Current local demo changes will be replaced.')) onReset()
-            }}><RefreshCw size={14} />Reset workspace</button>
-          </div>
-        </section>
-      </div>
-    </>
-  )
-}
-
 // Account and organization settings.
 function SettingsPage({ onReset, user, organization }: { onReset: () => void; user: UserRole; organization: Organization }) {
   return (
@@ -2752,7 +2271,7 @@ function SettingsPage({ onReset, user, organization }: { onReset: () => void; us
       <div className="grid knowledge-grid">
         <section className="panel">
           <div className="panel-heading"><div><h2>Institute profile</h2><p>Used in simulated AI introductions</p></div><Badge>Demo profile</Badge></div>
-          <dl className="detail-list"><dt>Organization</dt><dd>{organization.name}</dd><dt>Type</dt><dd>{organization.kind}</dd><dt>City</dt><dd>{organization.city}</dd><dt>Owner</dt><dd>{organization.ownerName}</dd><dt>Default language</dt><dd>Telugu · English</dd><dt>Current role</dt><dd>{user === 'Super Admin' ? 'Super admin · Platform team' : user === 'Admin' ? 'Organization owner' : 'Counsellor · Priya Nair'}</dd><dt>Timezone</dt><dd>Asia/Kolkata (IST)</dd></dl>
+          <dl className="detail-list"><dt>Organization</dt><dd>{organization.name}</dd><dt>Type</dt><dd>{organization.kind}</dd><dt>City</dt><dd>{organization.city}</dd><dt>Owner</dt><dd>{organization.ownerName}</dd><dt>Default language</dt><dd>Telugu · English</dd><dt>Current role</dt><dd>{user === 'Admin' ? 'Organization owner' : 'Counsellor'}</dd><dt>Timezone</dt><dd>Asia/Kolkata (IST)</dd></dl>
         </section>
         <section className="panel">
           <div className="panel-heading"><div><h2>Integrations</h2><p>Provider connections for production setup</p></div></div>

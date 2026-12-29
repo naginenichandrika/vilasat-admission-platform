@@ -50,6 +50,10 @@ class MockSpeechAIProvider implements SpeechAIProvider {
   }
 }
 
+const SARVAM_STT_MODEL = 'saaras:v3'
+const SARVAM_TTS_MODEL = 'bulbul:v3'
+const SARVAM_TTS_SPEAKER = 'priya'
+
 class SarvamSpeechAIProvider implements SpeechAIProvider {
   name = 'sarvam'
   live = true
@@ -59,7 +63,7 @@ class SarvamSpeechAIProvider implements SpeechAIProvider {
   async transcribeAudio(audio: Buffer, language = 'te-IN'): Promise<{ text: string; mock: boolean }> {
     const form = new FormData()
     form.append('file', new Blob([new Uint8Array(audio)]), 'recording.wav')
-    form.append('model', 'saarika:v2')
+    form.append('model', SARVAM_STT_MODEL)
     form.append('language_code', language)
     const response = await fetch(`${this.baseUrl}/speech-to-text`, {
       method: 'POST',
@@ -67,9 +71,12 @@ class SarvamSpeechAIProvider implements SpeechAIProvider {
       body: form,
       signal: AbortSignal.timeout(60_000),
     })
-    const result = await response.json() as { transcript?: string; detail?: string }
+    const result = await response.json() as { transcript?: string; detail?: string; error?: { message?: string } }
     if (!response.ok || typeof result.transcript !== 'string') {
-      throw new IntegrationUnavailableError(`Sarvam transcription failed: ${result.detail ?? `HTTP ${response.status}`}`)
+      const detail = typeof result.detail === 'string'
+        ? result.detail
+        : result.error?.message ?? `HTTP ${response.status}`
+      throw new IntegrationUnavailableError(`Sarvam transcription failed: ${detail}`)
     }
     return { text: result.transcript, mock: false }
   }
@@ -81,13 +88,23 @@ class SarvamSpeechAIProvider implements SpeechAIProvider {
         'api-subscription-key': this.apiKey,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ text, target_language_code: language, speaker: 'meera' }),
+      body: JSON.stringify({
+        text,
+        target_language_code: language,
+        speaker: SARVAM_TTS_SPEAKER,
+        model: SARVAM_TTS_MODEL,
+      }),
       signal: AbortSignal.timeout(60_000),
     })
     if (!response.ok) {
       throw new IntegrationUnavailableError(`Sarvam text-to-speech failed with HTTP ${response.status}.`)
     }
-    return { audio: Buffer.from(await response.arrayBuffer()), mock: false }
+    const result = await response.json() as { audios?: string[] }
+    const encoded = Array.isArray(result.audios) ? result.audios[0] : undefined
+    if (!encoded) {
+      throw new IntegrationUnavailableError('Sarvam text-to-speech response did not include audio.')
+    }
+    return { audio: Buffer.from(encoded, 'base64'), mock: false }
   }
 
   async analyzeConversation(): Promise<ConversationAnalysis> {
@@ -108,4 +125,4 @@ export function getSpeechAIProvider(): SpeechAIProvider {
   return new SarvamSpeechAIProvider(config.SPEECH_AI_API_KEY, config.SPEECH_AI_BASE_URL)
 }
 
-export { MockSpeechAIProvider, buildAnalysis }
+export { MockSpeechAIProvider, SarvamSpeechAIProvider, buildAnalysis }

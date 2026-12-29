@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Activity, CheckCircle2, History, Plug, RefreshCw, RotateCcw, Search, Send, Webhook } from 'lucide-react'
 import { apiRequest } from '../apiClient'
+import { IntegrationsExtendedPanels } from './featureCompletion/IntegrationsExtendedPanels'
 import {
   Badge, ErrorNotice, Loading, Notice, PageHeader,
   errorMessage, formatDateTime,
@@ -410,6 +411,8 @@ export function IntegrationsPage({ apiMode, canManage }: { apiMode: boolean; can
       </section>
 
       {canManage && <SimulatorPanel apiMode={apiMode} onSuccess={(text) => { toast(text); void load() }} onError={setError} />}
+
+      <IntegrationsExtendedPanels apiMode={apiMode} canManage={canManage} />
 
       {showCreate && <IntegrationForm apiMode={apiMode} onClose={() => setShowCreate(false)} onSaved={() => { setShowCreate(false); void load(); toast(apiMode ? 'Integration saved. Connect it after supplying credentials.' : 'Integration saved in local demo storage.') }} onError={setError} />}
     </>

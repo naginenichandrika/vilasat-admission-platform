@@ -269,23 +269,6 @@ tbody tr:hover { background: #faf8f1; }
 .operations-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .organization-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 170px; }
 .organization-actions .button { padding-inline: 8px; }
-.plan-usage-panel { margin-bottom: 15px; }
-.plan-usage-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 17px 0; }
-.plan-usage-stats > div { display: grid; gap: 6px; padding: 12px; border-radius: 10px; background: #f7f5ee; }
-.plan-usage-stats span { color: var(--muted); font-size: 10px; }
-.plan-usage-stats strong { font-size: 18px; }
-.usage-meter { height: 8px; overflow: hidden; border-radius: 99px; background: #e8e4da; }
-.usage-meter span { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .2s ease; }
-.plan-card-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: stretch; gap: 14px; }
-.plan-card { display: flex; flex-direction: column; min-width: 0; }
-.plan-card.current { border-color: var(--green); box-shadow: 0 0 0 1px var(--green), var(--shadow); }
-.plan-card h2 { margin: 15px 0 5px; font-family: Georgia, 'Times New Roman', serif; font-weight: 400; font-size: 22px; }
-.plan-price { color: var(--green-dark); font-size: 24px; font-weight: 700; }
-.plan-price small { color: var(--muted); font-size: 10px; font-weight: 400; }
-.plan-details { display: grid; grid-template-columns: 1fr auto; gap: 11px 8px; margin: 19px 0; font-size: 11px; }
-.plan-details dt { color: var(--muted); }
-.plan-details dd { margin: 0; font-weight: 600; text-align: right; }
-.plan-card > .button { width: 100%; margin-top: auto; }
 .call-preferences { display: grid; gap: 10px; margin-top: 15px; text-align: left; }
 .call-preferences .field { gap: 5px; }
 .call-preferences .field > span { color: #546962; font-size: 9px; font-weight: 700; }
@@ -312,8 +295,6 @@ tbody tr:hover { background: #faf8f1; }
   .top-actions .date-select, .top-actions .refresh-button, .top-actions .top-new { display: none; }
   .page { padding: 22px 15px 35px; }
   .dashboard-grid, .recent-grid, .knowledge-grid, .compliance-grid, .operations-grid { grid-template-columns: 1fr; }
-  .plan-card-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .plan-usage-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .login-form { max-width: 470px; }
   .page-intro { flex-direction: column; }
   .campaign-grid { grid-template-columns: 1fr; }
@@ -341,7 +322,6 @@ tbody tr:hover { background: #faf8f1; }
   .field.full { grid-column: auto; }
   .modal-head, .modal-body { padding-left: 16px; padding-right: 16px; }
   .demo-account-grid { grid-template-columns: 1fr; }
-  .plan-card-grid { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }

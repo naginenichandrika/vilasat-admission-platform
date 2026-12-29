@@ -1,0 +1,171 @@
+Timing is on.
+DO
+Time: 8.999 ms
+psql:scripts/benchmark-performance.sql:12: NOTICE:  index "benchmark_calls_org_counsellor_created_idx" does not exist, skipping
+DROP INDEX
+Time: 0.439 ms
+BEGIN
+Time: 0.263 ms
+DELETE 0
+Time: 2.620 ms
+INSERT 0 1
+Time: 1.398 ms
+INSERT 0 50
+Time: 6.234 ms
+INSERT 0 1
+Time: 2.662 ms
+INSERT 0 5
+Time: 3.111 ms
+INSERT 0 225000
+Time: 7574.259 ms (00:07.574)
+COMMIT
+Time: 2.423 ms
+ANALYZE
+Time: 209.997 ms
+
+=== DATASET CHECK ===
+ call_rows | counsellors | campaigns | active_days
+-----------+-------------+-----------+-------------
+    225000 |          50 |         5 |          30
+(1 row)
+
+Time: 201.356 ms
+
+=== BASELINE: ALL COUNSELLORS ===
+                                                                                           QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=11060.82..11060.83 rows=1 width=8) (actual time=65.116..68.904 rows=1.00 loops=1)
+   Buffers: shared hit=6428
+   ->  Gather  (cost=11060.60..11060.81 rows=2 width=16) (actual time=64.986..68.892 rows=3.00 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=6428
+         ->  Partial Aggregate  (cost=10060.60..10060.61 rows=1 width=16) (actual time=59.639..59.640 rows=1.00 loops=3)
+               Buffers: shared hit=6428
+               ->  Parallel Seq Scan on voice_call_attempts c  (cost=0.00..9006.12 rows=93731 width=10) (actual time=0.033..32.295 rows=75000.00 loops=3)
+                     Filter: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+                     Buffers: shared hit=6428
+ Planning:
+   Buffers: shared hit=18
+ Planning Time: 0.263 ms
+ Execution Time: 68.965 ms
+(15 rows)
+
+Time: 70.105 ms
+
+=== BASELINE: ONE COUNSELLOR ===
+                                                                                                                             QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=10245.35..10245.37 rows=1 width=4) (actual time=17.082..21.413 rows=1.00 loops=1)
+   Buffers: shared hit=6428
+   ->  Gather  (cost=10245.14..10245.35 rows=2 width=8) (actual time=16.896..21.404 rows=3.00 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=6428
+         ->  Partial Aggregate  (cost=9245.14..9245.15 rows=1 width=8) (actual time=13.817..13.818 rows=1.00 loops=3)
+               Buffers: shared hit=6428
+               ->  Parallel Seq Scan on voice_call_attempts c  (cost=0.00..9240.50 rows=1856 width=0) (actual time=0.022..13.682 rows=1500.00 loops=3)
+                     Filter: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (counsellor_id = '10000000-0000-4000-8000-000000000001'::uuid) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+                     Rows Removed by Filter: 73500
+                     Buffers: shared hit=6428
+ Planning Time: 0.181 ms
+ Execution Time: 21.452 ms
+(14 rows)
+
+Time: 22.038 ms
+
+=== BASELINE: CAMPAIGN FILTER ===
+                                                                                                                    QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=10287.87..10287.88 rows=1 width=4) (actual time=23.533..27.486 rows=1.00 loops=1)
+   Buffers: shared hit=6428
+   ->  Gather  (cost=10287.66..10287.87 rows=2 width=8) (actual time=23.265..27.476 rows=3.00 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=6428
+         ->  Partial Aggregate  (cost=9287.66..9287.67 rows=1 width=8) (actual time=20.115..20.116 rows=1.00 loops=3)
+               Buffers: shared hit=6428
+               ->  Parallel Seq Scan on voice_call_attempts c  (cost=0.00..9240.50 rows=18862 width=0) (actual time=0.019..19.136 rows=15000.00 loops=3)
+                     Filter: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (campaign_id = 'benchmark-campaign-1'::text) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+                     Rows Removed by Filter: 60000
+                     Buffers: shared hit=6428
+ Planning Time: 0.155 ms
+ Execution Time: 27.527 ms
+(14 rows)
+
+Time: 28.299 ms
+
+=== ADD CANDIDATE INDEX ===
+CREATE INDEX
+Time: 239.548 ms
+ANALYZE
+Time: 198.349 ms
+
+=== AFTER INDEX: ALL COUNSELLORS ===
+                                                                                           QUERY PLAN
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=11060.82..11060.83 rows=1 width=8) (actual time=75.473..79.349 rows=1.00 loops=1)
+   Buffers: shared hit=6428
+   ->  Gather  (cost=11060.60..11060.81 rows=2 width=16) (actual time=75.321..79.329 rows=3.00 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=6428
+         ->  Partial Aggregate  (cost=10060.60..10060.61 rows=1 width=16) (actual time=72.806..72.807 rows=1.00 loops=3)
+               Buffers: shared hit=6428
+               ->  Parallel Seq Scan on voice_call_attempts c  (cost=0.00..9006.12 rows=93731 width=10) (actual time=0.013..38.683 rows=75000.00 loops=3)
+                     Filter: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+                     Buffers: shared hit=6428
+ Planning:
+   Buffers: shared hit=19 read=1
+ Planning Time: 0.279 ms
+ Execution Time: 79.380 ms
+(15 rows)
+
+Time: 80.270 ms
+
+=== AFTER INDEX: ONE COUNSELLOR ===
+                                                                                                                         QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=6421.03..6421.04 rows=1 width=4) (actual time=4.437..4.438 rows=1.00 loops=1)
+   Buffers: shared hit=4500 read=59
+   ->  Index Only Scan using benchmark_calls_org_counsellor_created_idx on voice_call_attempts c  (cost=0.43..6409.40 rows=4649 width=0) (actual time=0.165..4.182 rows=4500.00 loops=1)
+         Index Cond: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (counsellor_id = '10000000-0000-4000-8000-000000000001'::uuid) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+         Heap Fetches: 4500
+         Index Searches: 1
+         Buffers: shared hit=4500 read=59
+ Planning Time: 0.325 ms
+ Execution Time: 4.459 ms
+(9 rows)
+
+Time: 5.288 ms
+
+=== AFTER INDEX: CAMPAIGN FILTER ===
+                                                                                                                    QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Finalize Aggregate  (cost=10287.15..10287.17 rows=1 width=4) (actual time=18.922..21.521 rows=1.00 loops=1)
+   Buffers: shared hit=6428
+   ->  Gather  (cost=10286.94..10287.15 rows=2 width=8) (actual time=18.677..21.511 rows=3.00 loops=1)
+         Workers Planned: 2
+         Workers Launched: 2
+         Buffers: shared hit=6428
+         ->  Partial Aggregate  (cost=9286.94..9286.95 rows=1 width=8) (actual time=15.587..15.588 rows=1.00 loops=3)
+               Buffers: shared hit=6428
+               ->  Parallel Seq Scan on voice_call_attempts c  (cost=0.00..9240.50 rows=18575 width=0) (actual time=0.017..14.821 rows=15000.00 loops=3)
+                     Filter: ((organization_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (campaign_id = 'benchmark-campaign-1'::text) AND (created_at >= (now() - '30 days'::interval)) AND (created_at < (now() + '1 day'::interval)))
+                     Rows Removed by Filter: 60000
+                     Buffers: shared hit=6428
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.145 ms
+ Execution Time: 21.548 ms
+(16 rows)
+
+Time: 22.173 ms
+
+=== BENCHMARK INDEX ===
+                 indexname                  |                                                                                             indexdef
+--------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ benchmark_calls_org_counsellor_created_idx | CREATE INDEX benchmark_calls_org_counsellor_created_idx ON public.voice_call_attempts USING btree (organization_id, counsellor_id, created_at) INCLUDE (ended_at, duration_seconds, campaign_id)
+(1 row)
+
+Time: 4.060 ms

@@ -30,6 +30,14 @@ const envSchema = z.object({
 
   // New integrations. All are optional so the API can start without provider
   // accounts; status is surfaced through /v1/integrations/status.
+  // Single-organization deployments: 'bootstrap' permits creating the first
+  // organization only, 'false' closes public registration, 'true' keeps the
+  // previous open multi-organization flow.
+  ALLOW_ORG_REGISTRATION: z.enum(['true', 'false', 'bootstrap']).default('bootstrap'),
+  // Operational notification emails (reports, reassignments). No-op without
+  // Gmail credentials so local/CI runs never attempt delivery.
+  EMAIL_NOTIFICATIONS_ENABLED: z.string().default('true').transform((value) => value === 'true'),
+
   DEFAULT_ORG_TIMEZONE: z.string().trim().min(1).default('Asia/Kolkata'),
   JOBS_ENABLED: z.string().default('true').transform((value) => value === 'true'),
   JOBS_POLL_SECONDS: z.coerce.number().int().positive().default(60),
@@ -62,6 +70,12 @@ const envSchema = z.object({
   OBJECT_STORAGE_ENDPOINT: optionalCredential,
   OBJECT_STORAGE_ACCESS_KEY: optionalCredential,
   OBJECT_STORAGE_SECRET_KEY: optionalCredential,
+
+  // Optional CRM lead sync. Mock mode records payloads locally; live webhook
+  // sync requires both CRM_PROVIDER=webhook and an HTTPS endpoint.
+  CRM_PROVIDER: integrationProvider(['mock', 'webhook', 'disabled'], 'mock'),
+  CRM_WEBHOOK_URL: optionalCredential,
+  CRM_API_KEY: optionalCredential,
 }).superRefine((env, context) => {
   if (env.NODE_ENV === 'production'
     && ['local-development-email-code-secret-change-me', 'replace-with-a-random-secret-at-least-32-characters'].includes(env.EMAIL_CODE_SECRET)) {
@@ -140,6 +154,17 @@ export function integrationStatus(): Record<string, IntegrationStatus> {
       detail: config.OBJECT_STORAGE_PROVIDER === 'mock'
         ? 'Development mock: media metadata is stored, bytes are not uploaded.'
         : 'S3-compatible bucket credentials are required.',
+    },
+    crm: {
+      provider: config.CRM_PROVIDER,
+      configured: config.CRM_PROVIDER === 'mock'
+        || (config.CRM_PROVIDER === 'webhook' && Boolean(config.CRM_WEBHOOK_URL)),
+      live: config.CRM_PROVIDER === 'webhook' && Boolean(config.CRM_WEBHOOK_URL),
+      detail: config.CRM_PROVIDER === 'mock'
+        ? 'Development mock: CRM sync jobs complete locally and nothing leaves this server.'
+        : config.CRM_PROVIDER === 'disabled'
+          ? 'CRM lead sync is disabled.'
+          : 'CRM_WEBHOOK_URL is required for live CRM sync.',
     },
   }
 }

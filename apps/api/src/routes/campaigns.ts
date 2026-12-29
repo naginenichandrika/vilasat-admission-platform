@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { pool } from '../lib/clients.js'
-import { CONFIG_ROLES, parsePagination, requireOrganizationRole, requireSession, resolveOrganizationId } from '../lib/authz.js'
+import { ADMIN_ROLES, CONFIG_ROLES, parsePagination, requireOrganizationRole, requireSession, resolveOrganizationId } from '../lib/authz.js'
 import { writeAudit } from '../lib/audit.js'
 import { tryGetStorageProvider } from '../adapters/index.js'
 import { config } from '../config.js'
+import { getCampaignInterestSummary, setCampaignInterest } from '../services/campaignInterest.js'
 
 const campaignInput = z.object({
   collegeId: z.string().uuid(),
@@ -114,7 +115,9 @@ export async function registerCampaignRoutes(app: FastifyInstance): Promise<void
     if (!campaignId) return reply.code(400).send({ error: 'Invalid campaign id.' })
     const campaign = await pool.query(
       `SELECT c.*, col.name AS "collegeName", col.logo_url AS "collegeLogoUrl", col.website AS "collegeWebsite",
-              col.address AS "collegeAddress", col.city AS "collegeCity", col.contact_phone AS "collegeContactPhone"
+              col.address AS "collegeAddress", col.city AS "collegeCity", col.contact_phone AS "collegeContactPhone",
+              col.caller_identity AS "collegeCallerIdentity", col.placements AS "collegePlacements",
+              col.hostel_details AS "collegeHostelDetails"
          FROM campaigns c JOIN colleges col ON col.id = c.college_id
         WHERE c.id = $1 AND c.organization_id = $2`,
       [campaignId, organizationId],
@@ -132,16 +135,18 @@ export async function registerCampaignRoutes(app: FastifyInstance): Promise<void
       [campaignId],
     )
     const courses = await pool.query(
-      `SELECT id, name, specialization, tuition_fee_paise AS "tuitionFeePaise",
-              hostel_fee_paise AS "hostelFeePaise", scholarship_details AS "scholarshipDetails"
+      `SELECT id, name, specialization, tuition_fee_paise::double precision AS "tuitionFeePaise",
+              hostel_fee_paise::double precision AS "hostelFeePaise", scholarship_details AS "scholarshipDetails"
          FROM college_courses WHERE college_id = $1 AND status = 'active' ORDER BY name`,
       [campaign.rowCount ? (campaign.rows[0] as { college_id: string }).college_id : null],
     )
+    const interestSummary = await getCampaignInterestSummary(pool, organizationId, campaignId)
     return reply.send({
       campaign: campaign.rows[0],
       media: media.rows,
       templates: templates.rows,
       courses: courses.rows,
+      interestSummary,
     })
   })
 
@@ -286,18 +291,95 @@ export async function registerCampaignRoutes(app: FastifyInstance): Promise<void
     if (!campaignId) return reply.code(400).send({ error: 'Invalid campaign id.' })
     const query = request.query as Record<string, unknown>
     const { limit, offset } = parsePagination(query)
+    const interestStatus = ['unknown', 'interested', 'not_interested', 'callback_requested'].includes(String(query.interestStatus))
+      ? String(query.interestStatus)
+      : null
+    const interestLevel = ['unknown', 'low', 'medium', 'high'].includes(String(query.interestLevel))
+      ? String(query.interestLevel)
+      : null
+    const campaign = await pool.query('SELECT 1 FROM campaigns WHERE id = $1 AND organization_id = $2', [campaignId, organizationId])
+    if (!campaign.rowCount) return reply.code(404).send({ error: 'Campaign not found.' })
     const result = await pool.query(
       `SELECT s.id, s.full_name AS "fullName", s.phone, s.city, s.status,
               s.assigned_counselor_id AS "assignedCounselorId", u.full_name AS "counsellorName",
-              cs.added_at AS "addedAt"
+              cs.added_at AS "addedAt",
+              cs.interest_status AS "interestStatus", cs.interest_level AS "interestLevel",
+              cs.interest_notes AS "interestNotes", cs.interest_updated_at AS "interestUpdatedAt",
+              cs.interest_updated_by AS "interestUpdatedBy"
          FROM campaign_students cs
          JOIN students s ON s.id = cs.student_id
          LEFT JOIN users u ON u.id = s.assigned_counselor_id
         WHERE cs.campaign_id = $1 AND cs.organization_id = $2 AND s.deleted_at IS NULL
+          AND ($5::text IS NULL OR cs.interest_status = $5)
+          AND ($6::text IS NULL OR cs.interest_level = $6)
         ORDER BY cs.added_at DESC LIMIT $3 OFFSET $4`,
-      [campaignId, organizationId, limit, offset],
+      [campaignId, organizationId, limit, offset, interestStatus, interestLevel],
     )
-    return reply.send({ students: result.rows, limit, offset })
+    const interestSummary = await getCampaignInterestSummary(pool, organizationId, campaignId)
+    return reply.send({ students: result.rows, interestSummary, limit, offset })
+  })
+
+  /**
+   * Updates a student's interest for one campaign. Admins/managers can update
+   * any student in the organization; counsellors only students assigned to
+   * them. The campaign must belong to the caller's organization.
+   */
+  app.patch('/v1/campaigns/:campaignId/students/:studentId/interest', async (request, reply) => {
+    const session = requireSession(request, reply)
+    if (!session) return
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
+    const campaignId = parseId((request.params as { campaignId?: unknown }).campaignId)
+    const studentId = parseId((request.params as { studentId?: unknown }).studentId)
+    if (!campaignId || !studentId) return reply.code(400).send({ error: 'Invalid campaign or student id.' })
+    const parsed = z.object({
+      status: z.enum(['unknown', 'interested', 'not_interested', 'callback_requested']),
+      level: z.enum(['unknown', 'low', 'medium', 'high']).optional(),
+      notes: z.string().trim().max(2000).nullable().optional(),
+    }).safeParse(request.body)
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose a valid interest status.' })
+    const student = await pool.query<{ assigned_counselor_id: string | null }>(
+      `SELECT assigned_counselor_id FROM students
+        WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,
+      [studentId, organizationId],
+    )
+    if (!student.rowCount) return reply.code(404).send({ error: 'Student not found.' })
+    if (!ADMIN_ROLES.includes(session.role as (typeof ADMIN_ROLES)[number])
+      && student.rows[0].assigned_counselor_id !== session.userId) {
+      return reply.code(403).send({ error: 'This student is not assigned to you.' })
+    }
+    const interest = await setCampaignInterest(pool, {
+      organizationId,
+      campaignId,
+      studentId,
+      status: parsed.data.status,
+      level: parsed.data.level,
+      notes: parsed.data.notes ?? null,
+      actorId: session.userId,
+    })
+    if (!interest) return reply.code(404).send({ error: 'Campaign not found.' })
+    await writeAudit(pool, {
+      organizationId,
+      actorId: session.userId,
+      action: 'campaign.interest_updated',
+      entityType: 'student',
+      entityId: studentId,
+      after: { campaignId, status: interest.interestStatus, level: interest.interestLevel, notes: interest.notes },
+      ip: request.ip,
+    })
+    return reply.send({ interest })
+  })
+
+  app.get('/v1/campaigns/:campaignId/interest-summary', async (request, reply) => {
+    const session = requireSession(request, reply)
+    if (!session) return
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
+    const campaignId = parseId((request.params as { campaignId?: unknown }).campaignId)
+    if (!campaignId) return reply.code(400).send({ error: 'Invalid campaign id.' })
+    const campaign = await pool.query('SELECT 1 FROM campaigns WHERE id = $1 AND organization_id = $2', [campaignId, organizationId])
+    if (!campaign.rowCount) return reply.code(404).send({ error: 'Campaign not found.' })
+    return reply.send({ interestSummary: await getCampaignInterestSummary(pool, organizationId, campaignId) })
   })
 
   /**

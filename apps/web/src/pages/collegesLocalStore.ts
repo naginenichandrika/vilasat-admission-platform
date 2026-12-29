@@ -14,10 +14,15 @@ export type CollegeStatus = 'active' | 'inactive'
 export interface LocalCourseRecord {
   id: string
   name: string
+  specialization?: string
   degree: string
   duration: string
   eligibility: string
   fees: string
+  hostelFeePaise?: number | null
+  transportFeePaise?: number | null
+  otherFeePaise?: number | null
+  scholarshipDetails?: string
   entranceExam?: string
   admissionRequirements?: string
   status: 'active' | 'archived'
@@ -39,6 +44,9 @@ export interface LocalCollegeRecord {
   contactPhone: string
   contactEmail: string
   website: string
+  callerIdentity?: string
+  placements?: Record<string, unknown>
+  hostelDetails?: string
   courses: LocalCourseRecord[]
   eligibilityQualification: string
   eligibilityMinMarks: string
@@ -66,13 +74,21 @@ export interface CollegeInputPayload {
   contactPhone: string
   contactEmail: string
   website: string
+  callerIdentity?: string
+  placements?: Record<string, unknown>
+  hostelDetails?: string
   courses: Array<{
     id?: string
     name: string
+    specialization?: string
     degree: string
     duration: string
     eligibility: string
     fees: string
+    hostelFeePaise?: number
+    transportFeePaise?: number
+    otherFeePaise?: number
+    scholarshipDetails?: string
     entranceExam?: string
     admissionRequirements?: string
   }>
@@ -491,10 +507,15 @@ function buildCourses(inputCourses: CollegeInputPayload['courses']): LocalCourse
     .map((c) => ({
       id: c.id || makeUuid(),
       name: c.name.trim(),
+      specialization: c.specialization?.trim() || undefined,
       degree: c.degree.trim() || 'Degree',
       duration: c.duration.trim() || 'Not specified',
       eligibility: c.eligibility.trim() || 'Details pending (Demo)',
       fees: c.fees.trim() || 'Not specified',
+      hostelFeePaise: c.hostelFeePaise,
+      transportFeePaise: c.transportFeePaise,
+      otherFeePaise: c.otherFeePaise,
+      scholarshipDetails: c.scholarshipDetails?.trim() || undefined,
       entranceExam: c.entranceExam?.trim() || undefined,
       admissionRequirements: c.admissionRequirements?.trim() || undefined,
       status: 'active',
@@ -525,6 +546,9 @@ export function localCreateCollege(input: CollegeInputPayload): LocalCollegeReco
     contactPhone: input.contactPhone.trim(),
     contactEmail: input.contactEmail.trim(),
     website: input.website.trim(),
+    callerIdentity: input.callerIdentity?.trim() || '',
+    placements: input.placements ?? {},
+    hostelDetails: input.hostelDetails?.trim() || '',
     courses: buildCourses(input.courses),
     eligibilityQualification: input.eligibilityQualification.trim() || 'Not specified (Demo placeholder)',
     eligibilityMinMarks: input.eligibilityMinMarks.trim() || 'Not specified (Demo placeholder)',
@@ -569,6 +593,9 @@ export function localUpdateCollege(collegeId: string, input: CollegeInputPayload
     contactPhone: input.contactPhone.trim(),
     contactEmail: input.contactEmail.trim(),
     website: input.website.trim(),
+    callerIdentity: input.callerIdentity?.trim() || '',
+    placements: input.placements ?? {},
+    hostelDetails: input.hostelDetails?.trim() || '',
     courses: buildCourses(input.courses),
     eligibilityQualification: input.eligibilityQualification.trim() || 'Not specified (Demo placeholder)',
     eligibilityMinMarks: input.eligibilityMinMarks.trim() || 'Not specified (Demo placeholder)',
@@ -611,10 +638,15 @@ export function localAddCourse(
   collegeId: string,
   courseInput: {
     name: string
+    specialization?: string
     degree: string
     duration: string
     eligibility: string
     fees: string
+    hostelFeePaise?: number
+    transportFeePaise?: number
+    otherFeePaise?: number
+    scholarshipDetails?: string
     entranceExam?: string
     admissionRequirements?: string
   },
@@ -628,10 +660,15 @@ export function localAddCourse(
   const newCourse: LocalCourseRecord = {
     id: makeUuid(),
     name: cleanName,
+    specialization: courseInput.specialization?.trim() || undefined,
     degree: courseInput.degree.trim() || 'Degree',
     duration: courseInput.duration.trim() || 'Not specified',
     eligibility: courseInput.eligibility.trim() || 'Details pending (Demo)',
     fees: courseInput.fees.trim() || 'Not specified',
+    hostelFeePaise: courseInput.hostelFeePaise,
+    transportFeePaise: courseInput.transportFeePaise,
+    otherFeePaise: courseInput.otherFeePaise,
+    scholarshipDetails: courseInput.scholarshipDetails?.trim() || undefined,
     entranceExam: courseInput.entranceExam?.trim() || undefined,
     admissionRequirements: courseInput.admissionRequirements?.trim() || undefined,
     status: 'active',
@@ -652,10 +689,15 @@ export function localUpdateCourse(
   courseId: string,
   courseInput: {
     name: string
+    specialization?: string
     degree: string
     duration: string
     eligibility: string
     fees: string
+    hostelFeePaise?: number
+    transportFeePaise?: number
+    otherFeePaise?: number
+    scholarshipDetails?: string
     entranceExam?: string
     admissionRequirements?: string
   },
@@ -672,10 +714,15 @@ export function localUpdateCourse(
     ? {
       ...c,
       name: cleanName,
+      specialization: courseInput.specialization?.trim() || undefined,
       degree: courseInput.degree.trim() || 'Degree',
       duration: courseInput.duration.trim() || 'Not specified',
       eligibility: courseInput.eligibility.trim() || 'Details pending (Demo)',
       fees: courseInput.fees.trim() || 'Not specified',
+      hostelFeePaise: courseInput.hostelFeePaise,
+      transportFeePaise: courseInput.transportFeePaise,
+      otherFeePaise: courseInput.otherFeePaise,
+      scholarshipDetails: courseInput.scholarshipDetails?.trim() || undefined,
       entranceExam: courseInput.entranceExam?.trim() || undefined,
       admissionRequirements: courseInput.admissionRequirements?.trim() || undefined,
     }

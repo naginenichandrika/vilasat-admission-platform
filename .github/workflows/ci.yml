@@ -1,20 +1,63 @@
-﻿
-
 name: CI
 
 on:
   push:
     branches:
       - master
-      - team/hemalatha-qa
   pull_request:
     branches:
       - master
 
+permissions:
+  contents: read
+
 jobs:
   api:
-    name: API Tests and Build
+    name: API Tests, Build and QA Fixtures
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: vilasat_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vilasat_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NODE_ENV: test
+      PORT: 8080
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/vilasat_test
+      DATABASE_SSL: 'false'
+      REDIS_URL: redis://localhost:6379
+      COOKIE_SECURE: 'false'
+      EMAIL_CODE_SECRET: ci-only-email-code-secret-not-for-production-123
+      JOBS_ENABLED: 'false'
+      WHATSAPP_PROVIDER: mock
+      TELEPHONY_PROVIDER: mock
+      SPEECH_AI_PROVIDER: mock
+      OBJECT_STORAGE_PROVIDER: mock
+      CRM_PROVIDER: mock
+      EMAIL_NOTIFICATIONS_ENABLED: 'false'
+      QA_API_URL: http://localhost:8080
 
     steps:
       - name: Checkout code
@@ -24,6 +67,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
 
       - name: Install API dependencies
         working-directory: apps/api
@@ -37,9 +82,49 @@ jobs:
         working-directory: apps/api
         run: npm run build
 
+      - name: Apply database migrations
+        working-directory: apps/api
+        run: npm run migrate
+
+      - name: Seed QA fixtures
+        working-directory: apps/api
+        run: npm run fixtures:seed > /dev/null
+
+      - name: Start built API server
+        working-directory: apps/api
+        run: |
+          npm start > /tmp/vilasat-api.log 2>&1 &
+          for attempt in {1..30}; do
+            if curl --silent --fail http://localhost:8080/healthz; then
+              echo "API is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/vilasat-api.log
+          echo "API failed to start."
+          exit 1
+
+      - name: Verify QA fixtures
+        working-directory: apps/api
+        run: npm run fixtures:verify
+
+      - name: Run feature-completion security and workflow smoke
+        working-directory: apps/api
+        run: npx tsx src/qa/verifyFeatureCompletion.ts
+
+      - name: Run synthetic scale benchmark
+        working-directory: apps/api
+        env:
+          BENCH_COUNSELLORS: 52
+          BENCH_STUDENTS: 1500
+          BENCH_CALLS: 7500
+        run: npm run benchmark:scale
+
   web:
     name: Web Tests and Build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -49,6 +134,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
 
       - name: Install web dependencies
         working-directory: apps/web

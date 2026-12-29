@@ -69,13 +69,19 @@ Minimum required values:
 | `APP_ORIGIN` | `http://localhost:5173` |
 | `EMAIL_CODE_SECRET` | 32+ random characters |
 | `COOKIE_SECURE` | `false` locally, `true` over HTTPS |
+| `ALLOW_ORG_REGISTRATION` | `bootstrap` (default: first org only), `false` (closed), `true` (open) |
+| `EMAIL_NOTIFICATIONS_ENABLED` | `true` by default; operational emails no-op without Gmail |
 
 Everything else is optional; unset integrations fall back to safe mocks. See
-`INTEGRATION_GUIDE.md` and `apps/api/.env.example` for the full list.
+`INTEGRATION_GUIDE.md`, `CREDENTIAL_HANDOVER.md` and `apps/api/.env.example`
+for the full list. `scripts/check-integration-env.ps1` (run from the repo root)
+checks credential presence/shape without printing values.
 
-> **Email:** registration and invitations need `GMAIL_USER` + `GMAIL_APP_PASSWORD`
-> (a Google App Password, not the account password). Without them, the API cannot
-> send codes; use an already-seeded account for local testing.
+> **Email:** registration, password resets and invitations need `GMAIL_USER` +
+> `GMAIL_APP_PASSWORD` (a Google App Password, not the account password). Without
+> them, the API cannot send codes; use an already-seeded account for local
+> testing. QA fixtures and `.test` addresses never receive real email, even when
+> Gmail is configured.
 
 ---
 
@@ -88,8 +94,8 @@ npm run migrate
 npm run dev
 ```
 
-- `npm run migrate` applies 001 → 005 in order. It now includes
-  `004_billing_payments.sql`.
+- `npm run migrate` applies 001 → 007 in order (includes
+  `004_billing_payments.sql` and `007_feature_completion.sql`).
 - Health check: <http://localhost:8080/healthz>
 - API listens on `PORT` (default 8080).
 
@@ -100,11 +106,13 @@ npm run migrate                 # apply all pending
 npm run migrate -- 005_operations.sql   # apply up to a specific file (runner order still enforced)
 npm run migrate -- --down       # roll back the latest applied migration
 npm run migrate -- --down 006_workday_end.sql
+npm run migrate -- --down 007_feature_completion.sql
 npm run migrate -- --down 005_operations.sql
 ```
 
-> `006` only restores the previous workday end; the `005` down path is
-> destructive, so back up first.
+> `006` only restores the previous workday end; the `007` down path removes
+> feature-completion schema additions; the `005` down path is destructive, so
+> back up first and prefer forward fixes.
 
 ---
 
@@ -141,10 +149,14 @@ Demo mode never simulates a live call or message delivery.
 ## 7. Create the first account
 
 1. Open the web app in API mode.
-2. Register an organization; retrieve the email verification code from the API
-   console/log if email is not configured.
-3. Sign in as the owner.
-4. Provision a platform admin separately (never through public registration):
+2. Register an organization while registration is enabled (`bootstrap` allows
+   the first organization); retrieve the email verification code from the API
+   console/log if email is not configured. After the first organization exists,
+   set `ALLOW_ORG_REGISTRATION=false` to keep public signup closed.
+3. Sign in as the owner and invite counsellors from Team.
+4. Platform admin provisioning is backend-only (the single-organization web
+   workspace hides platform-admin routes/nav and rejects `platform_admin`
+   sessions). If a backend operator account is still needed:
 
 ```powershell
 cd C:\Users\sarav\Downloads\admi\admi\apps\api

@@ -26,7 +26,7 @@ const MAX_ACTIVE_LEADS = 250
 export async function pickBestCounsellor(
   db: Pool,
   organizationId: string,
-  options: { language?: string | null; collegeId?: string | null } = {},
+  options: { language?: string | null; collegeId?: string | null; excludeCounsellorId?: string | null } = {},
 ): Promise<AssignmentChoice | null> {
   const result = await db.query<AssignmentCandidate>(
     `SELECT u.id AS "counsellorId",
@@ -47,7 +47,8 @@ export async function pickBestCounsellor(
     [organizationId, options.collegeId ?? null],
   )
   const language = options.language?.trim().toLowerCase()
-  const eligible = result.rows.filter((candidate) => candidate.activeLeads < MAX_ACTIVE_LEADS)
+  const eligible = result.rows.filter((candidate) => candidate.activeLeads < MAX_ACTIVE_LEADS
+    && candidate.counsellorId !== options.excludeCounsellorId)
   const languageMatches = language
     ? eligible.filter((candidate) => candidate.languages.some((item) => item.toLowerCase() === language))
     : []

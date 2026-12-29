@@ -5,6 +5,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   Filter,
   Info,
   Lightbulb,
@@ -36,6 +37,9 @@ import {
   type PerformanceDashboardData,
   type PerformanceFilterParams,
 } from './performanceLocalStore'
+import { ReportsPanels } from './featureCompletion/ReportsPanels'
+import { ReassignmentsPanel } from './featureCompletion/ReassignmentsPanel'
+import { apiDownload } from '../apiClient'
 
 function niceScaleMax(rawMax: number): number {
   if (rawMax <= 0) return 10
@@ -91,6 +95,7 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
   const requestSeqRef = useRef(0)
 
   const showNotice = useCallback((msg: string) => {
@@ -164,6 +169,28 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
     void loadDashboard(appliedFilters, true)
   }
 
+  async function handleExportCsv() {
+    if (!apiMode) return
+    setExporting(true)
+    try {
+      const params = new URLSearchParams({ from: appliedFilters.startDate, to: appliedFilters.endDate })
+      const { blob, filename } = await apiDownload(`/v1/reports/export?${params.toString()}`)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      showNotice('Performance CSV exported from the server.')
+    } catch (exportError) {
+      setError(errorMessage(exportError))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const counsellorOptions = useMemo(() => data?.counsellors ?? [], [data?.counsellors])
   const campaignOptions = useMemo(() => data?.campaigns ?? [], [data?.campaigns])
 
@@ -199,6 +226,18 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
         </div>
 
         <div className="pf-header-actions">
+          {apiMode && canManage && (
+            <button
+              type="button"
+              className="sm-btn sm-btn-outline"
+              onClick={() => void handleExportCsv()}
+              disabled={exporting}
+              data-testid="pf-header-export"
+            >
+              <Download size={15} />
+              <span>{exporting ? 'Exporting...' : 'Export CSV'}</span>
+            </button>
+          )}
           <button
             type="button"
             className="sm-btn sm-btn-outline"
@@ -517,6 +556,9 @@ export function PerformancePage({ apiMode, canManage }: { apiMode: boolean; canM
           </section>
         </>
       )}
+
+      <ReassignmentsPanel apiMode={apiMode} canManage={canManage} />
+      <ReportsPanels apiMode={apiMode} canManage={canManage} />
     </div>
   )
 }

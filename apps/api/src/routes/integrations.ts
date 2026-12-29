@@ -5,15 +5,24 @@ import { pool } from '../lib/clients.js'
 import {
   ADMIN_ROLES,
   CONFIG_ROLES,
+  parsePagination,
   requireOrganizationRole,
   requireSession,
   resolveOrganizationId,
 } from '../lib/authz.js'
 import { writeAudit } from '../lib/audit.js'
 import { config, integrationStatus } from '../config.js'
-import { adapterStatuses, tryGetTelephonyProvider, tryGetWhatsAppProvider } from '../adapters/index.js'
+import { adapterStatuses, tryGetCrmProvider, tryGetTelephonyProvider, tryGetWhatsAppProvider } from '../adapters/index.js'
 import { pickBestCounsellor } from '../services/assignment.js'
 import { getOrganizationSettings } from '../services/schedule.js'
+import { resolveCallerIdentity } from '../services/callerIdentity.js'
+import { captureTelephonyRecording, transcribeRecording } from '../services/recordings.js'
+import {
+  enqueueCrmSync,
+  listCrmSyncJobs,
+  processCrmSyncJobs,
+  retryCrmSyncJob,
+} from '../services/crmSync.js'
 
 function verifySignature(raw: Buffer, signature: string, secret: string): boolean {
   const expected = createHmac('sha256', secret).update(raw).digest('hex')
@@ -105,6 +114,7 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
       providers: {
         whatsapp: tryGetWhatsAppProvider().error,
         telephony: tryGetTelephonyProvider().error,
+        crm: tryGetCrmProvider().error,
       },
     })
   })
@@ -388,76 +398,347 @@ export async function registerIntegrationRoutes(app: FastifyInstance): Promise<v
       providerCallId: z.string().min(1).max(200),
       status: z.string().min(1).max(80),
       durationSeconds: z.number().int().min(0).max(36_000).optional(),
+      recordingUrl: z.string().url().max(4000).optional(),
+      recordingMimeType: z.string().trim().max(200).optional(),
+      recordingSizeBytes: z.number().int().nonnegative().max(2_000_000_000).optional(),
     }).safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Check the telephony event.' })
-    const result = await pool.query(
+    const result = await pool.query<{
+      id: string
+      student_id: string | null
+      organization_id: string
+      provider: string
+    }>(
       `UPDATE voice_call_attempts SET outcome = $2,
-         duration_seconds = COALESCE($3, duration_seconds), ended_at = COALESCE(ended_at, now())
-       WHERE provider_attempt_id = $1 RETURNING id, student_id, organization_id`,
-      [parsed.data.providerCallId, parsed.data.status, parsed.data.durationSeconds ?? null],
+         duration_seconds = COALESCE($3, duration_seconds), ended_at = COALESCE(ended_at, now()),
+         recording_url = COALESCE($4, recording_url)
+       WHERE provider_attempt_id = $1
+       RETURNING id, student_id, organization_id, provider`,
+      [
+        parsed.data.providerCallId,
+        parsed.data.status,
+        parsed.data.durationSeconds ?? null,
+        parsed.data.recordingUrl ?? null,
+      ],
     )
     if (!result.rowCount) return reply.code(404).send({ error: 'Call attempt not found.' })
-    return reply.send({ updated: true })
+    const attempt = result.rows[0]
+    let recordingId: string | null = null
+    let transcription: { status: string; provider: string; error: string | null; transcriptId: string } | null = null
+    if (parsed.data.recordingUrl) {
+      const recording = await captureTelephonyRecording(pool, {
+        organizationId: attempt.organization_id,
+        studentId: attempt.student_id,
+        callAttemptId: attempt.id,
+        provider: attempt.provider ?? 'telephony',
+        url: parsed.data.recordingUrl,
+        mimeType: parsed.data.recordingMimeType ?? null,
+        sizeBytes: parsed.data.recordingSizeBytes ?? null,
+        durationSeconds: parsed.data.durationSeconds ?? null,
+      })
+      recordingId = recording.id
+      const outcome = await transcribeRecording(pool, {
+        organizationId: attempt.organization_id,
+        recordingId: recording.id,
+      })
+      if (outcome) {
+        transcription = {
+          status: outcome.status,
+          provider: outcome.provider,
+          error: outcome.error ?? null,
+          transcriptId: outcome.transcriptId,
+        }
+      }
+    }
+    return reply.send({ updated: true, recordingId, transcription })
   })
 
   // ---------- Outbound call initiation ----------
+  /**
+   * Starts an outbound call for a student. Admins/managers may call any
+   * student in their organization; counsellors only students assigned to
+   * them. The caller ID is resolved from the campaign's college, then the
+   * student's first-choice college, then the explicitly requested identity.
+   * Mock telephony never places a call: it records a clearly-labelled
+   * `simulated` attempt so history remains truthful.
+   */
   app.post('/v1/calls', async (request, reply) => {
-    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
-    if (!access) return
+    const session = requireSession(request, reply)
+    if (!session) return
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
     const parsed = z.object({
       studentId: z.string().uuid(),
       campaignId: z.string().uuid().optional(),
-      callerIdentity: z.string().trim().min(3).max(40),
+      callerIdentity: z.string().trim().min(3).max(40).optional(),
     }).safeParse(request.body)
     if (!parsed.success) return reply.code(400).send({ error: 'Check the call details.' })
-    const student = await pool.query<{ id: string; phone: string }>(
-      `SELECT id, phone FROM students WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,
-      [parsed.data.studentId, access.organizationId],
+    const student = await pool.query<{
+      id: string
+      full_name: string
+      phone: string
+      assigned_counselor_id: string | null
+    }>(
+      `SELECT id, full_name, phone, assigned_counselor_id FROM students
+        WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`,
+      [parsed.data.studentId, organizationId],
     )
     if (!student.rowCount) return reply.code(404).send({ error: 'Student not found.' })
+    const isAdmin = ADMIN_ROLES.includes(session.role)
+    if (!isAdmin && student.rows[0].assigned_counselor_id !== session.userId) {
+      return reply.code(403).send({ error: 'This student is not assigned to you.' })
+    }
+    if (parsed.data.campaignId) {
+      const campaign = await pool.query(
+        'SELECT 1 FROM campaigns WHERE id = $1 AND organization_id = $2',
+        [parsed.data.campaignId, organizationId],
+      )
+      if (!campaign.rowCount) return reply.code(404).send({ error: 'Campaign not found.' })
+    }
+    const identity = await resolveCallerIdentity(pool, {
+      organizationId,
+      studentId: parsed.data.studentId,
+      campaignId: parsed.data.campaignId ?? null,
+      requestedIdentity: parsed.data.callerIdentity ?? null,
+    })
+    if (!identity.callerIdentity) {
+      return reply.code(400).send({
+        error: 'No approved calling number is configured. Add a caller ID to the college or provide a verified caller identity.',
+        callerIdentitySource: identity.source,
+      })
+    }
     const telephony = tryGetTelephonyProvider()
     if (!telephony.provider) return reply.code(503).send({ error: telephony.error })
-    const call = await telephony.provider.initiateCall({
-      to: student.rows[0].phone,
-      callerIdentity: parsed.data.callerIdentity,
-      campaignId: parsed.data.campaignId,
-    })
+    let call
+    try {
+      call = await telephony.provider.initiateCall({
+        to: student.rows[0].phone,
+        callerIdentity: identity.callerIdentity,
+        campaignId: parsed.data.campaignId,
+      })
+    } catch (error) {
+      request.log.error({ error }, 'Telephony provider failed to initiate call.')
+      return reply.code(502).send({
+        error: 'The telephony provider could not start the call.',
+        detail: error instanceof Error ? error.message : undefined,
+      })
+    }
     if (!call.live) {
+      const attempt = await pool.query<{ id: string }>(
+        `INSERT INTO voice_call_attempts (organization_id, lead_id, provider_attempt_id, campaign_id,
+           outcome, duration_seconds, started_at, student_id, counsellor_id, campaign_uuid, provider,
+           direction, caller_identity)
+         VALUES ($1,$2::text,$3,$4,'simulated',0,now(),$2::uuid,$5,$6::uuid,$7,'outbound',$8) RETURNING id`,
+        [
+          organizationId, student.rows[0].id, call.providerCallId, parsed.data.campaignId ?? 'manual',
+          session.userId, parsed.data.campaignId ?? null, telephony.provider.name, identity.callerIdentity,
+        ],
+      )
       await writeAudit(pool, {
-        organizationId: access.organizationId,
-        actorId: access.session.userId,
+        organizationId,
+        actorId: session.userId,
         action: 'call.simulated',
         entityType: 'student',
         entityId: student.rows[0].id,
-        after: { providerCallId: call.providerCallId },
+        after: {
+          providerCallId: call.providerCallId,
+          attemptId: attempt.rows[0].id,
+          callerIdentity: identity.callerIdentity,
+          callerIdentitySource: identity.source,
+          campaignId: parsed.data.campaignId ?? null,
+        },
         ip: request.ip,
       })
       return reply.code(202).send({
         simulated: true,
         live: false,
         providerCallId: call.providerCallId,
+        attemptId: attempt.rows[0].id,
+        callId: attempt.rows[0].id,
+        callerIdentity: identity.callerIdentity,
+        callerIdentitySource: identity.source,
+        campaignId: parsed.data.campaignId ?? null,
+        status: call.status,
         message: 'Mock telephony: no call was placed. Configure a live provider and verified caller identity for real calls.',
       })
     }
     const attempt = await pool.query<{ id: string }>(
       `INSERT INTO voice_call_attempts (organization_id, lead_id, provider_attempt_id, campaign_id,
-         outcome, student_id, counsellor_id, campaign_uuid, provider, direction)
-       VALUES ($1,$2,$3,$4,'in_progress',$2,$5,$6,$7,'outbound') RETURNING id`,
+         outcome, started_at, student_id, counsellor_id, campaign_uuid, provider, direction, caller_identity)
+       VALUES ($1,$2::text,$3,$4,'in_progress',now(),$2::uuid,$5,$6::uuid,$7,'outbound',$8) RETURNING id`,
       [
-        access.organizationId, student.rows[0].id, call.providerCallId, parsed.data.campaignId ?? 'manual',
-        access.session.userId, parsed.data.campaignId ?? null, telephony.provider.name,
+        organizationId, student.rows[0].id, call.providerCallId, parsed.data.campaignId ?? 'manual',
+        session.userId, parsed.data.campaignId ?? null, telephony.provider.name, identity.callerIdentity,
       ],
     )
-    return reply.code(201).send({ callId: attempt.rows[0].id, providerCallId: call.providerCallId, live: true })
+    await writeAudit(pool, {
+      organizationId,
+      actorId: session.userId,
+      action: 'call.initiated',
+      entityType: 'student',
+      entityId: student.rows[0].id,
+      after: {
+        providerCallId: call.providerCallId,
+        attemptId: attempt.rows[0].id,
+        callerIdentity: identity.callerIdentity,
+        callerIdentitySource: identity.source,
+        campaignId: parsed.data.campaignId ?? null,
+      },
+      ip: request.ip,
+    })
+    return reply.code(201).send({
+      callId: attempt.rows[0].id,
+      attemptId: attempt.rows[0].id,
+      providerCallId: call.providerCallId,
+      live: true,
+      callerIdentity: identity.callerIdentity,
+      callerIdentitySource: identity.source,
+      campaignId: parsed.data.campaignId ?? null,
+    })
+  })
+
+  app.get('/v1/calls/history', async (request, reply) => {
+    const session = requireSession(request, reply)
+    if (!session) return
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
+    const query = request.query as Record<string, unknown>
+    const { limit, offset } = parsePagination(query)
+    const studentId = parseId(query.studentId)
+    const campaignId = parseId(query.campaignId)
+    const isAdmin = ADMIN_ROLES.includes(session.role)
+    const result = await pool.query(
+      `SELECT a.id, a.provider_attempt_id AS "providerCallId", a.student_id AS "studentId",
+              s.full_name AS "studentName", s.phone,
+              a.counsellor_id AS "counsellorId", u.full_name AS "counsellorName",
+              a.campaign_uuid AS "campaignId", c.name AS "campaignName",
+              a.outcome, a.duration_seconds AS "durationSeconds", a.language, a.provider,
+              a.direction, a.caller_identity AS "callerIdentity",
+              a.started_at AS "startedAt", a.ended_at AS "endedAt", a.created_at AS "createdAt",
+              r.id AS "recordingId", r.url AS "recordingUrl", r.status AS "recordingStatus",
+              t.id AS "transcriptId", t.status AS "transcriptStatus"
+         FROM voice_call_attempts a
+         LEFT JOIN students s ON s.id = a.student_id
+         LEFT JOIN users u ON u.id = a.counsellor_id
+         LEFT JOIN campaigns c ON c.id = a.campaign_uuid
+         LEFT JOIN LATERAL (
+           SELECT rr.id, rr.url, rr.status FROM call_recordings rr
+            WHERE rr.call_attempt_id = a.id AND rr.organization_id = a.organization_id
+            ORDER BY rr.created_at DESC LIMIT 1
+         ) r ON true
+         LEFT JOIN LATERAL (
+           SELECT tt.id, tt.status FROM call_transcripts tt
+            WHERE tt.call_attempt_id_ref = a.id AND tt.organization_id = a.organization_id
+            ORDER BY tt.created_at DESC LIMIT 1
+         ) t ON true
+        WHERE a.organization_id = $1
+          AND ($2::boolean OR a.counsellor_id = $3)
+          AND ($4::uuid IS NULL OR a.student_id = $4)
+          AND ($5::uuid IS NULL OR a.campaign_uuid = $5)
+        ORDER BY a.created_at DESC LIMIT $6 OFFSET $7`,
+      [organizationId, isAdmin, session.userId, studentId, campaignId, limit, offset],
+    )
+    return reply.send({ calls: result.rows, limit, offset })
   })
 
   app.get('/v1/calls/:providerCallId/status', async (request, reply) => {
-    const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
-    if (!access) return
+    const session = requireSession(request, reply)
+    if (!session) return
+    const organizationId = resolveOrganizationId(request, reply, session)
+    if (!organizationId) return
     const providerCallId = z.string().min(1).max(200).safeParse((request.params as { providerCallId?: unknown }).providerCallId)
     if (!providerCallId.success) return reply.code(400).send({ error: 'Invalid provider call id.' })
+    const attempt = await pool.query<{ id: string; counsellor_id: string | null }>(
+      `SELECT id, counsellor_id FROM voice_call_attempts
+        WHERE provider_attempt_id = $1 AND organization_id = $2`,
+      [providerCallId.data, organizationId],
+    )
+    if (!attempt.rowCount) return reply.code(404).send({ error: 'Call attempt not found.' })
+    if (!ADMIN_ROLES.includes(session.role) && attempt.rows[0].counsellor_id !== session.userId) {
+      return reply.code(403).send({ error: 'This call belongs to another counsellor.' })
+    }
     const telephony = tryGetTelephonyProvider()
     if (!telephony.provider) return reply.code(503).send({ error: telephony.error })
-    return reply.send({ status: await telephony.provider.getCallStatus(providerCallId.data), live: telephony.provider.live })
+    return reply.send({
+      status: await telephony.provider.getCallStatus(providerCallId.data),
+      live: telephony.provider.live,
+      attemptId: attempt.rows[0].id,
+      providerCallId: providerCallId.data,
+    })
+  })
+
+  // ---------- CRM lead sync ----------
+  app.post('/v1/integrations/crm/sync', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, CONFIG_ROLES)
+    if (!access) return
+    const parsed = z.object({
+      all: z.boolean().optional(),
+      studentIds: z.array(z.string().uuid()).min(1).max(5000).optional(),
+      process: z.boolean().optional(),
+    }).safeParse(request.body ?? {})
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose students or request a full sync.' })
+    if (!parsed.data.all && !parsed.data.studentIds?.length) {
+      return reply.code(400).send({ error: 'Choose at least one student or request a full sync.' })
+    }
+    const queued = await enqueueCrmSync(pool, access.organizationId, parsed.data.studentIds ?? [], {
+      all: parsed.data.all === true,
+    })
+    if (!queued.integrationId) {
+      return reply.code(409).send({ error: 'Connect a CRM integration before syncing leads.' })
+    }
+    const resolved = tryGetCrmProvider()
+    const provider = resolved.provider
+    let processed: Awaited<ReturnType<typeof processCrmSyncJobs>> | null = null
+    if (parsed.data.process !== false && provider) {
+      processed = await processCrmSyncJobs(pool, request.log, { organizationId: access.organizationId })
+    }
+    const live = provider?.live ?? false
+    await writeAudit(pool, {
+      organizationId: access.organizationId,
+      actorId: access.session.userId,
+      action: 'integration.crm_sync_requested',
+      entityType: 'external_integration',
+      entityId: queued.integrationId,
+      after: { queued: queued.queued, all: parsed.data.all === true, provider: provider?.name ?? null, live, processed },
+      ip: request.ip,
+    })
+    return reply.code(202).send({
+      queued: queued.queued,
+      integrationId: queued.integrationId,
+      adapter: provider?.name ?? config.CRM_PROVIDER,
+      live,
+      processed,
+      note: live
+        ? 'Leads were pushed to the configured CRM webhook.'
+        : resolved.error ?? 'Mock CRM provider: jobs complete locally; nothing is sent to an external CRM.',
+    })
+  })
+
+  app.get('/v1/integrations/crm/jobs', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, CONFIG_ROLES)
+    if (!access) return
+    const query = request.query as Record<string, unknown>
+    const { limit, offset } = parsePagination(query)
+    const status = typeof query.status === 'string' ? query.status : 'all'
+    const jobs = await listCrmSyncJobs(pool, { organizationId: access.organizationId, status, limit, offset })
+    return reply.send({ jobs, limit, offset })
+  })
+
+  app.post('/v1/integrations/crm/jobs/:jobId/retry', async (request, reply) => {
+    const access = requireOrganizationRole(request, reply, CONFIG_ROLES)
+    if (!access) return
+    const jobId = parseId((request.params as { jobId?: unknown }).jobId)
+    if (!jobId) return reply.code(400).send({ error: 'Invalid CRM sync job id.' })
+    const job = await retryCrmSyncJob(pool, access.organizationId, jobId)
+    if (!job) return reply.code(404).send({ error: 'CRM sync job not found.' })
+    await writeAudit(pool, {
+      organizationId: access.organizationId,
+      actorId: access.session.userId,
+      action: 'integration.crm_sync_retried',
+      entityType: 'crm_sync_job',
+      entityId: job.id,
+      ip: request.ip,
+    })
+    return reply.send({ job })
   })
 }

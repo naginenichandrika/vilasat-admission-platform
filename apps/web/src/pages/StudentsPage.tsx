@@ -17,13 +17,14 @@ import {
   Send,
   Star,
   Trash2,
+  Upload,
   UserCheck,
   UserPlus,
   Users,
   X,
   XCircle,
 } from 'lucide-react'
-import { apiRequest } from '../apiClient'
+import { apiDownload, apiRequest } from '../apiClient'
 import {
   Dialog,
   EmptyPanel,
@@ -43,6 +44,7 @@ import {
   type DrawerTabKey,
 } from './StudentDetailsDrawer'
 import { resolveStudentName } from './studentProfileHelpers'
+import { StudentImportDialog } from './featureCompletion/StudentImportPanel'
 import {
   localArchiveStudent,
   localAssignCounsellor,
@@ -358,6 +360,7 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
   const [modal, setModal] = useState<
     'create' | 'outcome' | 'reject' | 'preference' | 'whatsapp' | 'assign' | 'reset' | null
   >(null)
+  const [showImport, setShowImport] = useState(false)
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -696,20 +699,42 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
     }
   }
 
-  function exportStudentsCsv(onlySelected = false) {
-    const sourceRows = onlySelected && selectedIds.length > 0
+  async function exportStudentsCsv(onlySelected = false) {
+    const exportSelected = onlySelected && selectedIds.length > 0
+    if (apiMode) {
+      try {
+        const params = new URLSearchParams({ q: debouncedQuery, status })
+        if (counsellorFilter !== 'all') params.set('counselorId', counsellorFilter)
+        if (courseFilter !== 'all') params.set('course', courseFilter)
+        if (cityFilter !== 'all') params.set('city', cityFilter)
+        if (exportSelected) params.set('ids', selectedIds.join(','))
+        const { blob, filename } = await apiDownload(`/v1/students/export?${params.toString()}`)
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = filename
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+        setError(null)
+        toast(exportSelected ? `Exported ${selectedIds.length} selected student${selectedIds.length === 1 ? '' : 's'} to CSV.` : 'Student CSV exported from the server.')
+      } catch (exportError) {
+        setError(errorMessage(exportError))
+      }
+      return
+    }
+    const sourceRows = exportSelected
       ? students.filter((s) => selectedIds.includes(s.id))
-      : !apiMode
-        ? localListStudents({
-          q: debouncedQuery,
-          status,
-          course: courseFilter,
-          city: cityFilter,
-          counsellorId: counsellorFilter,
-          limit: 5000,
-          offset: 0,
-        }).students as ApiStudent[]
-        : students
+      : localListStudents({
+        q: debouncedQuery,
+        status,
+        course: courseFilter,
+        city: cityFilter,
+        counsellorId: counsellorFilter,
+        limit: 5000,
+        offset: 0,
+      }).students as ApiStudent[]
 
     if (sourceRows.length === 0) {
       setError('No student records match the current selection to export.')
@@ -938,7 +963,7 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
           </p>
         </div>
         <div className="sm-header-actions">
-          <button type="button" className="sm-btn sm-btn-outline" onClick={() => exportStudentsCsv(false)}>
+          <button type="button" className="sm-btn sm-btn-outline" onClick={() => void exportStudentsCsv(false)}>
             <Download size={15} />
             <span>Export CSV</span>
           </button>
@@ -946,6 +971,17 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
             <RefreshCw size={15} />
             <span>Refresh</span>
           </button>
+          {canManage && apiMode && (
+            <button
+              type="button"
+              className="sm-btn sm-btn-outline"
+              onClick={() => setShowImport(true)}
+              data-testid="open-student-import"
+            >
+              <Upload size={15} />
+              <span>Import CSV/XLSX</span>
+            </button>
+          )}
           {canManage && (
             <button type="button" className="sm-btn sm-btn-primary" onClick={() => setModal('create')}>
               <Plus size={15} />
@@ -1147,7 +1183,7 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
                 Update Status
               </button>
             </div>
-            <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" onClick={() => exportStudentsCsv(true)}>
+            <button type="button" className="sm-btn sm-btn-outline sm-btn-sm" onClick={() => void exportStudentsCsv(true)}>
               <Download size={13} /> Export Selected
             </button>
             {canManage && (
@@ -1579,6 +1615,16 @@ export function StudentsPage({ apiMode, canManage }: { apiMode: boolean; canMana
                 toast(`${studentName(activeStudent)} marked as Not Interested.`)
               }
             })()
+          }}
+        />
+      )}
+
+      {showImport && apiMode && canManage && (
+        <StudentImportDialog
+          onClose={() => setShowImport(false)}
+          onImported={async () => {
+            await Promise.all([load(), loadMetadata()])
+            toast('Import completed. Student list refreshed.')
           }}
         />
       )}

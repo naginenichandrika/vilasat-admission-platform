@@ -16,6 +16,13 @@ const collegeInput = z.object({
   contactPhone: z.string().trim().max(40).optional(),
   description: z.string().trim().max(4000).optional(),
   status: z.enum(['active', 'archived']).optional(),
+  /** Approved outbound caller ID (e.g. Exotel ExoPhone) for this college. */
+  callerIdentity: z.string().trim().min(3).max(40).optional().or(z.literal('')),
+  /** Structured placement facts shown in college/course details messages. */
+  placements: z.record(z.string(), z.unknown())
+    .refine((value) => Object.keys(value).length <= 100, 'At most 100 placement fields are allowed.')
+    .optional(),
+  hostelDetails: z.string().trim().max(4000).optional().or(z.literal('')),
 })
 
 const courseInput = z.object({
@@ -59,7 +66,8 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
     const status = typeof query.status === 'string' ? query.status : 'active'
     const result = await pool.query(
       `SELECT c.id, c.name, c.short_name AS "shortName", c.logo_url AS "logoUrl",
-              c.website, c.city, c.state, c.status, c.created_at AS "createdAt",
+              c.website, c.city, c.state, c.status, c.caller_identity AS "callerIdentity",
+              c.placements, c.hostel_details AS "hostelDetails", c.created_at AS "createdAt",
               count(co.id)::int AS "courseCount"
          FROM colleges c
          LEFT JOIN college_courses co ON co.college_id = c.id AND co.status = 'active'
@@ -89,16 +97,21 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
     try {
       const result = await pool.query(
         `INSERT INTO colleges (organization_id, name, short_name, logo_url, website, address, city, state,
-                               contact_email, contact_phone, description, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                               contact_email, contact_phone, description, created_by,
+                               caller_identity, placements, hostel_details)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15)
          RETURNING id, name, short_name AS "shortName", logo_url AS "logoUrl", website, address,
                    city, state, contact_email AS "contactEmail", contact_phone AS "contactPhone",
-                   description, status, created_at AS "createdAt"`,
+                   description, status, caller_identity AS "callerIdentity", placements,
+                   hostel_details AS "hostelDetails", created_at AS "createdAt"`,
         [
           access.organizationId, input.name, input.shortName ?? null, input.logoUrl || null,
           input.website || null, input.address ?? null, input.city ?? null, input.state ?? null,
           input.contactEmail || null, input.contactPhone ?? null, input.description ?? null,
           access.session.userId,
+          input.callerIdentity || null,
+          JSON.stringify(input.placements ?? {}),
+          input.hostelDetails || null,
         ],
       )
       await writeAudit(pool, {
@@ -127,6 +140,7 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
     const college = await pool.query(
       `SELECT id, name, short_name AS "shortName", logo_url AS "logoUrl", website, address, city, state,
               contact_email AS "contactEmail", contact_phone AS "contactPhone", description, status,
+              caller_identity AS "callerIdentity", placements, hostel_details AS "hostelDetails",
               created_at AS "createdAt", updated_at AS "updatedAt"
          FROM colleges WHERE id = $1 AND organization_id = $2`,
       [collegeId, organizationId],
@@ -135,8 +149,10 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
     const courses = await pool.query(
       `SELECT id, name, specialization, degree_level AS "degreeLevel", duration_years AS "durationYears",
               eligibility, entrance_exam AS "entranceExam", admission_process AS "admissionProcess",
-              tuition_fee_paise AS "tuitionFeePaise", hostel_fee_paise AS "hostelFeePaise",
-              transport_fee_paise AS "transportFeePaise", other_fee_paise AS "otherFeePaise",
+              tuition_fee_paise::double precision AS "tuitionFeePaise",
+              hostel_fee_paise::double precision AS "hostelFeePaise",
+              transport_fee_paise::double precision AS "transportFeePaise",
+              other_fee_paise::double precision AS "otherFeePaise",
               scholarship_details AS "scholarshipDetails", status
          FROM college_courses WHERE college_id = $1 AND organization_id = $2
         ORDER BY name, specialization`,
@@ -175,15 +191,22 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
            contact_phone = COALESCE($11, contact_phone),
            description = COALESCE($12, description),
            status = COALESCE($13, status),
+           caller_identity = CASE WHEN $14::boolean THEN NULLIF($15, '') ELSE caller_identity END,
+           placements = COALESCE($16::jsonb, placements),
+           hostel_details = CASE WHEN $17::boolean THEN NULLIF($18, '') ELSE hostel_details END,
            updated_at = now()
          WHERE id = $1 AND organization_id = $2
-         RETURNING id, name, status, updated_at AS "updatedAt"`,
+         RETURNING id, name, status, caller_identity AS "callerIdentity", placements,
+                   hostel_details AS "hostelDetails", updated_at AS "updatedAt"`,
         [
           collegeId, access.organizationId, input.name ?? null, input.shortName ?? null,
           input.logoUrl === '' ? null : input.logoUrl ?? null, input.website === '' ? null : input.website ?? null,
           input.address ?? null, input.city ?? null, input.state ?? null,
           input.contactEmail === '' ? null : input.contactEmail ?? null, input.contactPhone ?? null,
           input.description ?? null, input.status ?? null,
+          input.callerIdentity !== undefined, input.callerIdentity ?? null,
+          input.placements ? JSON.stringify(input.placements) : null,
+          input.hostelDetails !== undefined, input.hostelDetails ?? null,
         ],
       )
       await writeAudit(pool, {
@@ -241,7 +264,9 @@ export async function registerCollegeRoutes(app: FastifyInstance): Promise<void>
            duration_years, eligibility, entrance_exam, admission_process, tuition_fee_paise,
            hostel_fee_paise, transport_fee_paise, other_fee_paise, scholarship_details)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-         RETURNING id, name, specialization, tuition_fee_paise AS "tuitionFeePaise"`,
+         RETURNING id, name, specialization,
+                   tuition_fee_paise::double precision AS "tuitionFeePaise",
+                   hostel_fee_paise::double precision AS "hostelFeePaise"`,
         [
           access.organizationId, collegeId, input.name, input.specialization ?? null,
           input.degreeLevel ?? null, input.durationYears ?? null, input.eligibility ?? null,

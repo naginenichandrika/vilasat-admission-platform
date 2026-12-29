@@ -9,6 +9,7 @@ import {
   requireSession,
   resolveOrganizationId,
 } from '../lib/authz.js'
+import { evaluateAutoReassignment } from '../services/reassignment.js'
 
 function parseId(value: unknown): string | null {
   const parsed = z.string().uuid().safeParse(value)
@@ -96,7 +97,19 @@ export async function registerFollowUpRoutes(app: FastifyInstance): Promise<void
       `UPDATE students SET follow_up_status = $2, updated_at = now() WHERE id = $1`,
       [task.rows[0].student_id, Number(remaining.rows[0].count) > 0 ? 'pending' : 'completed'],
     )
-    return reply.send({ updated: true })
+    let reassignment: Awaited<ReturnType<typeof evaluateAutoReassignment>> | null = null
+    if (parsed.data.status === 'completed') {
+      try {
+        reassignment = await evaluateAutoReassignment(pool, {
+          organizationId,
+          studentId: task.rows[0].student_id,
+          actorId: session.userId,
+        })
+      } catch (error) {
+        request.log.error({ error, followUpId }, 'Auto-reassignment evaluation failed after follow-up completion.')
+      }
+    }
+    return reply.send({ updated: true, reassignment })
   })
 
   app.get('/v1/retries/due', async (request, reply) => {

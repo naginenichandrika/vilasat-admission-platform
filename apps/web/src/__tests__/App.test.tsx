@@ -10,6 +10,9 @@ vi.mock('../apiClient', () => ({
   apiRequest: vi.fn(() => {
     throw new Error('apiRequest must not be called in local demo mode')
   }),
+  apiDownload: vi.fn(() => {
+    throw new Error('apiDownload must not be called in local demo mode')
+  }),
 }))
 
 import App from '../App'
@@ -45,7 +48,7 @@ describe('App shell', () => {
 
     render(<App />)
 
-    expect(await screen.findByRole('heading', { name: 'Students Management' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Students Management' }, { timeout: 5000 })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Students' })).toBeInTheDocument()
   })
 
@@ -67,6 +70,58 @@ describe('App shell', () => {
     expect(await screen.findByRole('button', { name: 'Students' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Colleges' })).not.toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Colleges' })).not.toBeInTheDocument()
+  })
+
+  it('does not show the subscription page and falls back to Overview for its hash', async () => {
+    seedSession('Admin', 'Ananya Sharma', 'admin@vilasat.ai')
+    window.location.hash = '#/plans'
+
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: /Welcome, Ananya Sharma/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Plans & usage' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Plans & usage' })).not.toBeInTheDocument()
+  })
+
+  it('allows a demo test call without selecting a subscription plan', async () => {
+    seedSession('Admin', 'Ananya Sharma', 'admin@vilasat.ai')
+
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Test a call' }))
+
+    expect(await screen.findByRole('dialog', { name: 'Test a call' })).toBeInTheDocument()
+    expect(screen.queryByText(/Choose a calling plan/)).not.toBeInTheDocument()
+  })
+
+  it('hides platform administration navigation and routes for organization owners', async () => {
+    seedSession('Admin', 'Ananya Sharma', 'admin@vilasat.ai')
+    window.location.hash = '#/organizations'
+
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: /Welcome, Ananya Sharma/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Organizations' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Payments' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Revenue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Operations' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Platform')).not.toBeInTheDocument()
+  })
+
+  it('offers organization registration in local demo mode', async () => {
+    render(<App />)
+
+    expect(await screen.findByRole('button', { name: /Register your organization/ })).toBeInTheDocument()
+  })
+
+  it('does not accept the retired demo Super Admin account', async () => {
+    render(<App />)
+
+    fireEvent.change(await screen.findByLabelText('Work email'), { target: { value: 'superadmin@vilasat.ai' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'demo-access' } })
+    fireEvent.click(screen.getByRole('button', { name: /Enter workspace/ }))
+
+    expect(await screen.findByText(/No active demo account matches this email/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Organizations' })).not.toBeInTheDocument()
   })
 
   it('signs out of the local demo session and returns to the sign-in screen', async () => {

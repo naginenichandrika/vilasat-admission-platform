@@ -80,6 +80,32 @@ export interface SpeechAIProvider {
   analyzeConversation(transcript: string): Promise<ConversationAnalysis>
 }
 
+export interface CrmLeadPayload {
+  organizationId: string
+  studentId: string
+  fullName: string
+  phone: string
+  email: string | null
+  city: string | null
+  status: string
+  source: string
+  preferredCourse: string | null
+  rejectionReason: string | null
+  updatedAt: string
+}
+
+export interface CrmPushResult {
+  externalRecordId: string | null
+  mock: boolean
+  response: Record<string, unknown>
+}
+
+export interface CrmProvider {
+  name: string
+  live: boolean
+  pushLead(payload: CrmLeadPayload): Promise<CrmPushResult>
+}
+
 export interface UploadTarget {
   provider: string
   key: string

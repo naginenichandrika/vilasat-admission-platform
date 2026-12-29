@@ -12,7 +12,13 @@ All operational endpoints require an HTTP-only session cookie obtained from
 `CONFIG_ROLES` = owner/admin/admission_manager/platform_admin.
 Counsellors can read their own assigned students and report their own outcomes;
 admins have organization-wide access. Platform admins must pass
-`?organizationId=` (or `x-organization-id`) to target a tenant.
+`?organizationId=` (or `x-organization-id`) to target a tenant. The web app no
+longer exposes platform-admin screens or accepts platform-admin sessions in the
+organization workspace; platform routes remain for backend compatibility.
+
+**API modes:** the UI still supports local demo mode for previews; API mode uses
+these endpoints. Live integrations stay `mock` until separately verified (see
+`INTEGRATION_GUIDE.md` and `CREDENTIAL_HANDOVER.md`).
 
 **Pagination:** `?limit=` (1–200, default 50) and `?offset=`.
 
@@ -23,9 +29,10 @@ admins have organization-wide access. Platform admins must pass
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | GET | `/healthz` | none | Liveness; checks DB + Redis. |
-| GET | `/v1/plans` | none | Canonical plan prices. |
+| GET | `/v1/auth/registration-status` | none | `{ enabled }`: whether public organization registration is currently open (see `ALLOW_ORG_REGISTRATION`). |
+| GET | `/v1/plans` | none | Legacy plan prices (backend-only; plans UI removed). |
 | GET | `/v1/config/status` | admin | Non-secret runtime config flags (jobs, integrations). |
-| GET | `/v1/integrations/status` | session | Adapter provider/configured/live/detail for WhatsApp, telephony, speech, Meta Ads, storage. |
+| GET | `/v1/integrations/status` | session | Adapter provider/configured/live/detail for WhatsApp, telephony, speech, Meta Ads, storage, CRM. |
 
 ---
 
@@ -33,8 +40,8 @@ admins have organization-wide access. Platform admins must pass
 
 | Method | Path | Body / notes |
 | --- | --- | --- |
-| POST | `/v1/auth/register` | `{ organizationName, kind, city, fullName, email, password }` → emails code |
-| POST | `/v1/auth/verify-registration` | `{ email, code }` → creates org + owner |
+| POST | `/v1/auth/register` | `{ organizationName, kind, city, fullName, email, password }` → emails code; rejected (403) when public registration is closed by `ALLOW_ORG_REGISTRATION` (`bootstrap` allows only while no organization exists; `false` closes; `true` opens). |
+| POST | `/v1/auth/verify-registration` | `{ email, code }` → creates org + owner; same registration gate under an advisory lock. |
 | POST | `/v1/auth/forgot-password` | `{ email }` |
 | POST | `/v1/auth/reset-password` | `{ email, code, password }` |
 | POST | `/v1/auth/login` | `{ email, password }` → sets session cookie |
@@ -72,6 +79,7 @@ admins have organization-wide access. Platform admins must pass
 | --- | --- | --- | --- |
 | GET | `/v1/assignable-counsellors` | session | Counsellors with active lead counts |
 | GET | `/v1/students` | session | `?q=&status=&limit=&offset=`; counsellors see own |
+| GET | `/v1/students/export` | session | Server-side CSV export mirroring student list filters (`q`, `status`, `counselorId`, `collegeId`, `course`, `city`, `ids` up to 500; `limit` ignored). Counsellors are pinned to their own assigned students. Caps at 50,000 rows; sets `X-Export-Row-Count` and writes audit `students.exported`. |
 | POST | `/v1/students/bulk-assign` | admin | `{ studentIds, counsellorId, reason? }` |
 | POST | `/v1/students` | admin | Create student; optional consent, assignment, college preference |
 | GET | `/v1/students/:studentId` | session | Full profile bundle (preferences, assignment, interactions, follow-ups, summaries, messages, campaigns) |
@@ -179,6 +187,8 @@ Response includes `retry: { done, reason, nextAttemptAt? }`.
 | Method | Path | Role | Description |
 | --- | --- | --- | --- |
 | GET | `/v1/reports/overview` | admin | `?from=&to=` totals + per-counsellor |
+| GET | `/v1/reports/export` | admin/manager | CSV of counsellor performance; `?from=&to=` inclusive UTC dates (default last 7 days), `format=csv` only. Sets `X-Export-Row-Count` (counsellor rows) and writes audit `reports.exported`; includes a `TOTAL` row. |
+| GET | `/api/performance` | session | Counsellor performance dashboard (`startDate`, `endDate`, optional `counsellorId`/filters); counsellors are scoped to their own metrics. Invalid date ranges/params return 400. |
 | GET | `/v1/reports/leaderboard` | session | Ranked, smoothed score (visibility setting respected) |
 | GET | `/v1/reports/me` | session | Own metrics |
 | GET | `/v1/reports/trends` | admin | Daily call/interest series |
@@ -215,12 +225,22 @@ Response includes `retry: { done, reason, nextAttemptAt? }`.
 | POST | `/v1/webhooks/meta` | signature | Meta Lead Ads payload; HMAC-SHA256 `x-hub-signature-256` |
 | GET | `/v1/webhooks/whatsapp` | none | WhatsApp verify challenge |
 | POST | `/v1/webhooks/whatsapp` | signature | WhatsApp delivery status; HMAC via `META_APP_SECRET` |
-| POST | `/v1/webhooks/telephony` | secret | Call status; `x-vilasat-webhook-secret` |
+| POST | `/v1/webhooks/telephony` | signature | Call status; HMAC-SHA256 raw body in `x-vilasat-webhook-signature: sha256=<hex>` using `TELEPHONY_WEBHOOK_SECRET` |
 | POST | `/v1/calls` | session | Create outbound call via adapter (consent + working hours) |
 | GET | `/v1/calls/:providerCallId/status` | session | Provider call status |
 
 Webhook handlers reject unsigned requests (401) or return 503 when the secret is
-not configured; they never process an unverified payload.
+not configured; they never process an unverified payload. Meta/WhatsApp POSTs
+verify `x-hub-signature-256` with `META_APP_SECRET`.
+
+### CSV exports
+
+- Responses are `text/csv; charset=utf-8` attachments with `Cache-Control: no-store`.
+- CSV cells starting with `=`, `@`, tab or carriage return are prefixed with a
+  single quote to neutralise common spreadsheet formula triggers; `+91...`-style
+  phone numbers are preserved unchanged.
+- Row-count headers (`X-Export-Row-Count`) and audit log entries are written for
+  both exports.
 
 ---
 

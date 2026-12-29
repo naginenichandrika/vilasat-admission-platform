@@ -33,6 +33,7 @@ import {
 import { apiRequest } from '../apiClient'
 import { resolveCollegeImage } from './collegesLocalStore'
 import { ErrorNotice, Notice, errorMessage, formatDateTime } from './common'
+import { StudentEngagementPanel } from './featureCompletion/StudentEngagementPanel'
 import {
   COURSE_LEVEL_OPTIONS,
   EDUCATION_STATUS_OPTIONS,
@@ -83,8 +84,26 @@ export interface StudentDetailModel {
   assignment: { counsellorId: string; counsellorName: string; assignmentType: string; assignedAt?: string } | null
   interactions: ProfileInteractionShape[]
   followUps: ProfileFollowUpShape[]
-  summaries: Array<{ id: string; summary: string; interestLevel: string | null; rejectionReason: string | null; source: string; createdAt: string }>
+  summaries: Array<{
+    id: string
+    summary: string
+    interestLevel: string | null
+    rejectionReason: string | null
+    source: string
+    createdAt: string
+    budgetConcern?: boolean | null
+    admissionTimeline?: string | null
+    followUpRecommendation?: string | null
+    reviewStatus?: 'draft' | 'reviewed' | 'rejected'
+    reviewNote?: string | null
+    editCount?: number
+    model?: string | null
+    updatedAt?: string
+  }>
   messages: ProfileMessageShape[]
+  recordings?: import('./featureCompletion/featureCompletionModel').RecordingRow[]
+  transcripts?: import('./featureCompletion/featureCompletionModel').TranscriptRow[]
+  organizationId?: string
   communicationMessages?: LocalCommunicationMessage[]
   notes?: LocalStudentNote[]
   campaigns: Array<{ id: string; name: string; status: string }>
@@ -1906,6 +1925,20 @@ export function StudentProfileView({
               </div>
               {commMsgError && <span id="sp-comm-msg-err" role="alert" className="cm-field-error">{commMsgError}</span>}
             </section>
+          )}
+
+          {apiMode && (
+            <StudentEngagementPanel
+              apiMode={apiMode}
+              studentId={student.id}
+              studentName={name}
+              recordings={detail.recordings ?? []}
+              transcripts={detail.transcripts ?? []}
+              summaries={detail.summaries}
+              onRefresh={async () => { await refreshBoth(); return true }}
+              onNotify={onNotify}
+              onError={onError}
+            />
           )}
         </div>
 

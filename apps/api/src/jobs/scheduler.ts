@@ -3,6 +3,10 @@ import { config } from '../config.js'
 import { canContact } from '../services/consent.js'
 import { tryGetWhatsAppProvider } from '../adapters/index.js'
 import { alignedInterval, generateHourlyReport } from '../services/reports.js'
+import { generateScheduledDailyReports } from '../services/dailyReports.js'
+import { processAutoReassignments } from '../services/reassignment.js'
+import { processCrmSyncJobs } from '../services/crmSync.js'
+import { processPendingRecordings } from '../services/recordings.js'
 
 interface Logger {
   info(payload: unknown, message?: string): void
@@ -17,6 +21,15 @@ export interface SchedulerResult {
   messagesSuppressed: number
   messagesFailed: number
   reportsGenerated: number
+  dailyReports: number
+  autoReassignments: number
+  autoReassignmentRequests: number
+  crmSynced: number
+  crmFailed: number
+  crmMocked: number
+  recordingsAttempted: number
+  recordingsReady: number
+  recordingsFailed: number
 }
 
 const emptyResult = (): SchedulerResult => ({
@@ -27,6 +40,15 @@ const emptyResult = (): SchedulerResult => ({
   messagesSuppressed: 0,
   messagesFailed: 0,
   reportsGenerated: 0,
+  dailyReports: 0,
+  autoReassignments: 0,
+  autoReassignmentRequests: 0,
+  crmSynced: 0,
+  crmFailed: 0,
+  crmMocked: 0,
+  recordingsAttempted: 0,
+  recordingsReady: 0,
+  recordingsFailed: 0,
 })
 
 async function markMissedFollowUps(db: Pool): Promise<number> {
@@ -221,6 +243,40 @@ export async function runScheduledWork(db: Pool, logger?: Logger): Promise<Sched
     result.messagesFailed = messages.messagesFailed
 
     result.reportsGenerated = await generateScheduledReports(db)
+
+    try {
+      const rec = await processPendingRecordings(db)
+      result.recordingsAttempted = rec.attempted
+      result.recordingsReady = rec.ready
+      result.recordingsFailed = rec.failed
+    } catch (error) {
+      logger?.error({ error }, 'Recording/transcript job failed.')
+    }
+
+    try {
+      const daily = await generateScheduledDailyReports(db)
+      result.dailyReports = daily
+    } catch (error) {
+      logger?.error({ error }, 'Daily report job failed.')
+    }
+
+    try {
+      const crm = await processCrmSyncJobs(db, logger)
+      result.crmSynced = crm.synced
+      result.crmFailed = crm.failed
+      result.crmMocked = crm.mock
+    } catch (error) {
+      logger?.error({ error }, 'CRM sync job failed.')
+    }
+
+    try {
+      const reassignment = await processAutoReassignments(db)
+      result.autoReassignments = reassignment.assigned
+      result.autoReassignmentRequests = reassignment.pending
+    } catch (error) {
+      logger?.error({ error }, 'Auto-reassignment job failed.')
+    }
+
     return result
   } finally {
     if (locked) {

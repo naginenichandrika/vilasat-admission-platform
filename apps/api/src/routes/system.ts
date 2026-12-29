@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify'
+import type { Pool } from 'pg'
 import { z } from 'zod'
 import { pool } from '../lib/clients.js'
 import {
@@ -11,14 +12,22 @@ import {
 import { runScheduledWork } from '../jobs/scheduler.js'
 import { integrationStatus } from '../config.js'
 
-export async function registerSystemRoutes(app: FastifyInstance): Promise<void> {
+export interface SystemRouteDependencies {
+  db?: Pool
+}
+
+export async function registerSystemRoutes(
+  app: FastifyInstance,
+  dependencies: SystemRouteDependencies = {},
+): Promise<void> {
+  const db = dependencies.db ?? pool
   app.get('/v1/audit-logs', async (request, reply) => {
     const access = requireOrganizationRole(request, reply, ADMIN_ROLES)
     if (!access) return
     const query = request.query as Record<string, unknown>
     const { limit, offset } = parsePagination(query)
     const entityType = typeof query.entityType === 'string' ? query.entityType : null
-    const result = await pool.query(
+    const result = await db.query(
       `SELECT a.id, a.action, a.entity_type AS "entityType", a.entity_id AS "entityId",
               a.before, a.after, a.ip_address AS "ipAddress", a.created_at AS "createdAt",
               u.full_name AS "actorName"

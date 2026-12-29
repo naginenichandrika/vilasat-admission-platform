@@ -14,17 +14,24 @@ export interface EffectiveSchedule extends WorkSchedule {
 
 export async function getOrganizationSettings(db: Pool, organizationId: string) {
   const result = await db.query(
-    `SELECT organization_id AS "organizationId", timezone, working_days AS "workingDays",
-            workday_start AS "workdayStart", workday_end AS "workdayEnd",
-            break_start AS "breakStart", break_end AS "breakEnd",
-            outside_hours_policy AS "outsideHoursPolicy",
-            report_interval_minutes AS "reportIntervalMinutes",
-            auto_assignment_mode AS "autoAssignmentMode",
-            max_call_attempts AS "maxCallAttempts",
-            retry_intervals_minutes AS "retryIntervalsMinutes",
-            calling_window_start AS "callingWindowStart", calling_window_end AS "callingWindowEnd",
-            leaderboard_visibility AS "leaderboardVisibility", scoring_weights AS "scoringWeights"
-       FROM organization_settings WHERE organization_id = $1`,
+    `SELECT os.organization_id AS "organizationId", os.timezone, os.working_days AS "workingDays",
+            os.workday_start AS "workdayStart", os.workday_end AS "workdayEnd",
+            os.break_start AS "breakStart", os.break_end AS "breakEnd",
+            os.outside_hours_policy AS "outsideHoursPolicy",
+            os.report_interval_minutes AS "reportIntervalMinutes",
+            os.auto_assignment_mode AS "autoAssignmentMode",
+            os.max_call_attempts AS "maxCallAttempts",
+            os.retry_intervals_minutes AS "retryIntervalsMinutes",
+            os.calling_window_start AS "callingWindowStart", os.calling_window_end AS "callingWindowEnd",
+            os.leaderboard_visibility AS "leaderboardVisibility", os.scoring_weights AS "scoringWeights",
+            os.interested_whatsapp_enabled AS "interestedWhatsappEnabled",
+            os.interested_whatsapp_template_id AS "interestedWhatsappTemplateId",
+            (SELECT t.name FROM whatsapp_message_templates t
+              WHERE t.id = os.interested_whatsapp_template_id) AS "interestedWhatsappTemplateName",
+            os.auto_reassignment_mode AS "autoReassignmentMode",
+            os.auto_reassignment_after_followups AS "autoReassignmentAfterFollowups",
+            os.daily_report_enabled AS "dailyReportEnabled"
+       FROM organization_settings os WHERE os.organization_id = $1`,
     [organizationId],
   )
   return result.rows[0] ?? null
@@ -116,4 +123,9 @@ export const settingsInput = z.object({
     admission: z.number().nonnegative(),
     dataAccuracy: z.number().nonnegative(),
   }).optional(),
+  interestedWhatsappEnabled: z.boolean().optional(),
+  interestedWhatsappTemplateId: z.string().uuid().nullable().optional(),
+  autoReassignmentMode: z.enum(['off', 'approval_required', 'automatic']).optional(),
+  autoReassignmentAfterFollowups: z.number().int().min(1).max(10).optional(),
+  dailyReportEnabled: z.boolean().optional(),
 })

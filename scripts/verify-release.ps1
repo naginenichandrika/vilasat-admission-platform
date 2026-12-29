@@ -1,5 +1,9 @@
-$ErrorActionPreference = "Continue"
+param(
+    [switch]$WithQaFixtures,
+    [switch]$WithFullQa
+)
 
+$ErrorActionPreference = "Continue"
 $results = @()
 
 function Run-Check {
@@ -10,7 +14,6 @@ function Run-Check {
     )
 
     Write-Host "`n========== $Name ==========" -ForegroundColor Cyan
-
     Push-Location $Path
     try {
         Invoke-Expression $Command
@@ -44,7 +47,20 @@ $root = Split-Path -Parent $PSScriptRoot
 Run-Check "API TypeScript" "$root\apps\api" "npx tsc --noEmit"
 Run-Check "API Tests" "$root\apps\api" "npm test"
 Run-Check "API Build" "$root\apps\api" "npm run build"
+Run-Check "Web Tests" "$root\apps\web" "npm test"
 Run-Check "Web Build" "$root\apps\web" "npm run build"
+
+if ($WithQaFixtures -or $WithFullQa) {
+    # Requires a running local API and a non-production test database.
+    Run-Check "QA Fixtures Seed" "$root\apps\api" "npm run fixtures:seed"
+    Run-Check "QA Fixtures Verify" "$root\apps\api" "npm run fixtures:verify"
+}
+
+if ($WithFullQa) {
+    # API must already be running with mock providers and QA_API_URL configured.
+    Run-Check "Feature Completion Smoke" "$root\apps\api" "npx tsx src/qa/verifyFeatureCompletion.ts"
+    Run-Check "Synthetic Scale Benchmark" "$root\apps\api" "npm run benchmark:scale"
+}
 
 Write-Host "`n========== RELEASE SUMMARY ==========" -ForegroundColor Cyan
 $results | Format-Table -AutoSize

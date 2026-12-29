@@ -32,6 +32,12 @@ interface OrganizationSettings {
   callingWindowEnd: string
   leaderboardVisibility: 'admins' | 'all'
   scoringWeights: Record<string, number>
+  interestedWhatsappEnabled: boolean
+  interestedWhatsappTemplateId: string | null
+  interestedWhatsappTemplateName?: string | null
+  autoReassignmentMode: 'off' | 'approval_required' | 'automatic'
+  autoReassignmentAfterFollowups: number
+  dailyReportEnabled: boolean
 }
 
 interface TeamSchedule {
@@ -159,7 +165,7 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
       {settings && canManage && (
         <section className="panel">
           <div className="section-head"><h2><CalendarClock size={18} /> Organization defaults</h2></div>
-          <SettingsForm settings={settings} onSave={saveSettings} />
+          <SettingsForm apiMode={apiMode} settings={settings} onSave={saveSettings} />
         </section>
       )}
 
@@ -198,7 +204,7 @@ export function SchedulePage({ apiMode, canManage }: { apiMode: boolean; canMana
   )
 }
 
-function SettingsForm({ settings, onSave }: { settings: OrganizationSettings; onSave: (next: Partial<OrganizationSettings>) => Promise<void> }) {
+function SettingsForm({ apiMode, settings, onSave }: { apiMode: boolean; settings: OrganizationSettings; onSave: (next: Partial<OrganizationSettings>) => Promise<void> }) {
   const [timezone, setTimezone] = useState(settings.timezone)
   const [days, setDays] = useState<number[]>(settings.workingDays)
   const [workdayStart, setWorkdayStart] = useState(hhmm(settings.workdayStart))
@@ -215,13 +221,55 @@ function SettingsForm({ settings, onSave }: { settings: OrganizationSettings; on
   const [visibility, setVisibility] = useState(settings.leaderboardVisibility)
   const [weights, setWeights] = useState<Record<string, string>>(() =>
     Object.fromEntries(Object.entries(settings.scoringWeights ?? {}).map(([key, value]) => [key, String(value)])))
+  const [interestedWhatsappEnabled, setInterestedWhatsappEnabled] = useState(settings.interestedWhatsappEnabled ?? false)
+  const [interestedWhatsappTemplateId, setInterestedWhatsappTemplateId] = useState(settings.interestedWhatsappTemplateId ?? '')
+  const [autoReassignmentMode, setAutoReassignmentMode] = useState<OrganizationSettings['autoReassignmentMode']>(
+    settings.autoReassignmentMode ?? 'off',
+  )
+  const [autoReassignmentAfter, setAutoReassignmentAfter] = useState(
+    String(settings.autoReassignmentAfterFollowups ?? 2),
+  )
+  const [dailyReportEnabled, setDailyReportEnabled] = useState(settings.dailyReportEnabled ?? true)
+  const [templates, setTemplates] = useState<Array<{ id: string; name: string; language: string; status: string }>>([])
+  const [templatesError, setTemplatesError] = useState<string | null>(null)
+  const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!apiMode) return
+    let cancelled = false
+    apiRequest<{ templates: Array<{ id: string; name: string; language: string; status: string }> }>('/v1/whatsapp/templates?limit=100')
+      .then((result) => {
+        if (!cancelled) setTemplates(result.templates ?? [])
+      })
+      .catch((templateError: unknown) => {
+        if (!cancelled) setTemplatesError(errorMessage(templateError))
+      })
+    return () => { cancelled = true }
+  }, [apiMode])
 
   function toggleDay(value: number) {
     setDays((current) => current.includes(value) ? current.filter((day) => day !== value) : [...current, value].sort())
   }
 
   async function submit() {
+    setFormError(null)
+    const selectedTemplate = templates.find((template) => template.id === interestedWhatsappTemplateId)
+    if (interestedWhatsappEnabled) {
+      if (!interestedWhatsappTemplateId) {
+        setFormError('Choose an approved WhatsApp template before enabling interested-student WhatsApp.')
+        return
+      }
+      if (selectedTemplate && selectedTemplate.status !== 'approved') {
+        setFormError('Only an owner-confirmed approved WhatsApp template can be used for automatic interested-student messages.')
+        return
+      }
+    }
+    const afterFollowups = Number(autoReassignmentAfter)
+    if (!Number.isInteger(afterFollowups) || afterFollowups < 1 || afterFollowups > 10) {
+      setFormError('Auto-reassignment follow-up threshold must be a whole number between 1 and 10.')
+      return
+    }
     setSaving(true)
     try {
       await onSave({
@@ -240,6 +288,11 @@ function SettingsForm({ settings, onSave }: { settings: OrganizationSettings; on
         callingWindowEnd: windowEnd,
         leaderboardVisibility: visibility,
         scoringWeights: Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, Number(value)])),
+        interestedWhatsappEnabled,
+        interestedWhatsappTemplateId: interestedWhatsappTemplateId || null,
+        autoReassignmentMode,
+        autoReassignmentAfterFollowups: afterFollowups,
+        dailyReportEnabled,
       })
     } finally {
       setSaving(false)
@@ -299,6 +352,93 @@ function SettingsForm({ settings, onSave }: { settings: OrganizationSettings; on
             </div>
           ))}
         </div>
+      </div>
+
+      <div className="setting-card" style={{ marginTop: 12 }} data-testid="automation-settings">
+        <h3>Lead automation &amp; reporting</h3>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="org-reassignment-mode">Auto-reassignment mode</label>
+            <select
+              id="org-reassignment-mode"
+              value={autoReassignmentMode}
+              onChange={(event) => setAutoReassignmentMode(event.target.value as OrganizationSettings['autoReassignmentMode'])}
+            >
+              <option value="off">Off</option>
+              <option value="approval_required">Approval required (queue for admin)</option>
+              <option value="automatic">Automatic (assign immediately)</option>
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="org-reassignment-after">Reassign after completed follow-ups</label>
+            <input
+              id="org-reassignment-after"
+              type="number"
+              min="1"
+              max="10"
+              value={autoReassignmentAfter}
+              onChange={(event) => setAutoReassignmentAfter(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="org-wa-interested-template">Interested-student WhatsApp template</label>
+            {apiMode ? (
+              <select
+                id="org-wa-interested-template"
+                value={interestedWhatsappTemplateId}
+                onChange={(event) => setInterestedWhatsappTemplateId(event.target.value)}
+              >
+                <option value="">No template</option>
+                {settings.interestedWhatsappTemplateId && !templates.some((template) => template.id === settings.interestedWhatsappTemplateId) && (
+                  <option value={settings.interestedWhatsappTemplateId}>
+                    {settings.interestedWhatsappTemplateName ?? 'Current template'}
+                  </option>
+                )}
+                {templates.map((template) => (
+                  <option key={template.id} value={template.id}>
+                    {template.name} ({template.language}, {template.status})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                id="org-wa-interested-template"
+                value={interestedWhatsappTemplateId}
+                onChange={(event) => setInterestedWhatsappTemplateId(event.target.value)}
+                placeholder="Template id (API mode only)"
+              />
+            )}
+          </div>
+          <div className="field">
+            <label htmlFor="org-wa-interested-enabled" className="check-field" style={{ marginTop: 26 }}>
+              <input
+                id="org-wa-interested-enabled"
+                type="checkbox"
+                checked={interestedWhatsappEnabled}
+                onChange={(event) => setInterestedWhatsappEnabled(event.target.checked)}
+              />
+              Send automatic WhatsApp when a lead becomes interested
+            </label>
+          </div>
+          <div className="field">
+            <label htmlFor="org-daily-report" className="check-field" style={{ marginTop: 26 }}>
+              <input
+                id="org-daily-report"
+                type="checkbox"
+                checked={dailyReportEnabled}
+                onChange={(event) => setDailyReportEnabled(event.target.checked)}
+              />
+              Generate daily performance reports
+            </label>
+          </div>
+        </div>
+        {templatesError && <p className="cm-field-error" role="alert">Could not load WhatsApp templates: {templatesError}</p>}
+        <p className="field-hint">
+          Auto-reassignment watches completed follow-ups per lead. Approval mode queues a request for admins on the
+          Performance page; automatic mode reassigns immediately to the least-loaded active counsellor. Interested-student
+          WhatsApp only sends using an approved template and live WhatsApp credentials.
+        </p>
+        {formError && <p className="cm-field-error" role="alert" data-testid="automation-settings-error">{formError}</p>}
       </div>
 
       <div className="modal-actions">

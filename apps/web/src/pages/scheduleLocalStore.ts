@@ -24,6 +24,11 @@ export interface LocalOrganizationSettings {
   callingWindowEnd: string
   leaderboardVisibility: 'admins' | 'all'
   scoringWeights: Record<string, number>
+  interestedWhatsappEnabled: boolean
+  interestedWhatsappTemplateId: string | null
+  autoReassignmentMode: 'off' | 'approval_required' | 'automatic'
+  autoReassignmentAfterFollowups: number
+  dailyReportEnabled: boolean
 }
 
 export interface LocalTeamSchedule {
@@ -112,6 +117,11 @@ function defaultSettings(organizationId: string): LocalOrganizationSettings {
       followUpsCompleted: 15,
       admissionsClosed: 50,
     },
+    interestedWhatsappEnabled: false,
+    interestedWhatsappTemplateId: null,
+    autoReassignmentMode: 'off',
+    autoReassignmentAfterFollowups: 2,
+    dailyReportEnabled: true,
   }
 }
 

@@ -16,6 +16,7 @@
     "create:platform-admin:prod": "node dist/createPlatformAdmin.js",
     "fixtures:seed": "tsx src/qa/seedQaFixtures.ts",
     "fixtures:verify": "tsx src/qa/verifyQaFixtures.ts",
+    "benchmark:scale": "tsx src/qa/benchmarkScale.ts",
     "test": "node --import tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
